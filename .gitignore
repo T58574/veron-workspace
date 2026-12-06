@@ -1,0 +1,76 @@
+# Dependencies & Build artifacts
+node_modules/
+dist/
+dist-releases/
+*.zip
+dist-ssr/
+*.local
+*.tsbuildinfo
+
+# Rust & Cargo
+src-tauri/target/
+veron-bridge/target/
+veron-bridge-linux-x86_64
+target/
+**/*.rs.bk
+*.exe
+*.old.exe
+*.pdb
+*.WebView2/
+*.test.json
+
+# CodeGuardian & Local Analysis
+.codeguardian/
+.veron/
+
+# Veron Captures, Worktrees & Cache
+.veron/captures/*
+!.veron/captures/.gitkeep
+.veron/worktrees/
+.veron/*.log
+.veron/*.json
+.veron/cache/
+.veron/tmp/
+src-tauri/.veron/
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.env
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor & IDE configs
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/settings.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# UI screenshot artifacts (npm run shots)
+artifacts/

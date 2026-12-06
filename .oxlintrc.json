@@ -1,0 +1,52 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "jsx-a11y", "unicorn", "typescript", "import"],
+  "categories": {
+    "correctness": "warn",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "rules": {
+    "react-hooks/exhaustive-deps": "error",
+    "react/hooks": "error",
+    "react/no-direct-mutation-state": "error",
+    "react/jsx-key": "error",
+    "react/preserve-manual-memoization": "error",
+    "react/immutability": "error",
+    "typescript/no-unused-vars": "error",
+    "eslint/no-unused-vars": "error",
+    "eslint/no-control-regex": "error",
+    "unicorn/no-useless-fallback-in-spread": "error",
+    "eslint/no-await-in-loop": "warn",
+    "react/exhaustive-effect-dependencies": "warn",
+    "react/set-state-in-effect": "warn",
+    "react/refs": "warn",
+    "react/jsx-no-constructed-context-values": "warn",
+    "react/no-array-index-key": "warn",
+    "jsx-a11y/alt-text": "warn",
+    "jsx-a11y/click-events-have-key-events": "warn",
+    "jsx-a11y/no-static-element-interactions": "warn",
+    "jsx-a11y/role-has-required-aria-props": "warn",
+    "jsx-a11y/aria-role": "warn",
+    "jsx-a11y/prefer-tag-over-role": "warn",
+    "jsx-a11y/no-noninteractive-element-interactions": "warn",
+    "jsx-a11y/no-autofocus": "warn",
+    "typescript/no-explicit-any": "warn",
+    "unicorn/no-array-for-each": "warn",
+    "unicorn/prefer-string-slice": "warn",
+    "unicorn/consistent-function-scoping": "warn",
+    "unicorn/prefer-add-event-listener": "warn",
+    "import/no-duplicates": "warn"
+  },
+  "ignorePatterns": [
+    "dist",
+    "node_modules",
+    "src-tauri",
+    "artifacts",
+    "scripts"
+  ],
+  "env": {
+    "browser": true,
+    "es2024": true
+  }
+}

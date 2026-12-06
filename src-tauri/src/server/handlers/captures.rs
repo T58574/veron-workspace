@@ -1,0 +1,245 @@
+use crate::server::AppState;
+use axum::{
+    extract::{Path, State},
+    http::{header, StatusCode},
+    response::IntoResponse,
+    Json,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+pub struct UploadPayload {
+    pub image: String,
+    pub filename: Option<String>,
+    pub session_id: Option<String>,
+    pub paste_to_terminal: Option<bool>,
+    pub path_format: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UploadItem {
+    pub image: String,
+    pub filename: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct BatchUploadPayload {
+    pub images: Vec<UploadItem>,
+    pub session_id: Option<String>,
+    pub path_format: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct UploadResponse {
+    pub success: bool,
+    pub file_path: String,
+    pub relative_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_path: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct BatchUploadResponse {
+    pub success: bool,
+    pub count: usize,
+    pub files: Vec<crate::session::SavedCapture>,
+    pub relative_paths: Vec<String>,
+    pub paths_string: String,
+}
+
+#[derive(Serialize)]
+pub struct CapturesInfo {
+    pub count: usize,
+    pub size_bytes: u64,
+    pub size_formatted: String,
+    pub captures_dir: String,
+}
+
+#[derive(Deserialize)]
+pub struct CleanupCapturesRequest {
+    pub older_than_days: Option<u64>,
+    pub max_total_mb: Option<u64>,
+}
+
+#[derive(Serialize)]
+pub struct CleanupCapturesResponse {
+    pub deleted_count: usize,
+    pub freed_bytes: u64,
+    pub remaining_count: usize,
+    pub remaining_size: u64,
+}
+
+pub async fn upload_screenshot(
+    State(state): State<AppState>,
+    Json(payload): Json<UploadPayload>,
+) -> Result<Json<UploadResponse>, (StatusCode, String)> {
+    let paste_to_terminal = payload.paste_to_terminal.unwrap_or(true);
+    let path_format = payload.path_format.as_deref();
+    match state.manager.save_image_and_paste(
+        &payload.image,
+        payload.filename.as_deref(),
+        payload.session_id.as_deref(),
+        paste_to_terminal,
+        path_format,
+    ) {
+        Ok(capture) => Ok(Json(UploadResponse {
+            success: true,
+            file_path: capture.file_path,
+            relative_path: capture.relative_path,
+            remote_path: capture.remote_path,
+        })),
+        Err(e) => Err((StatusCode::BAD_REQUEST, e)),
+    }
+}
+
+pub async fn upload_batch_screenshots(
+    State(state): State<AppState>,
+    Json(payload): Json<BatchUploadPayload>,
+) -> Result<Json<BatchUploadResponse>, (StatusCode, String)> {
+    let items: Vec<(String, Option<String>)> = payload
+        .images
+        .into_iter()
+        .map(|item| (item.image, item.filename))
+        .collect();
+
+    let path_format = payload.path_format.as_deref();
+    match state.manager.save_images_batch_and_paste(
+        &items,
+        payload.session_id.as_deref(),
+        path_format,
+    ) {
+        Ok(captures) => {
+            let relative_paths: Vec<String> =
+                captures.iter().map(|c| c.relative_path.clone()).collect();
+            let paths_string = captures
+                .iter()
+                .map(|c| {
+                    let target = c.remote_path.as_deref().unwrap_or(&c.file_path);
+                    crate::session::format_capture_path(target, &c.relative_path, path_format)
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            Ok(Json(BatchUploadResponse {
+                success: true,
+                count: captures.len(),
+                files: captures,
+                relative_paths,
+                paths_string,
+            }))
+        }
+        Err(e) => Err((StatusCode::BAD_REQUEST, e)),
+    }
+}
+
+pub async fn get_captures_info(
+    State(state): State<AppState>,
+) -> Result<Json<CapturesInfo>, StatusCode> {
+    let (count, size_bytes) = state.manager.get_captures_info();
+    let captures_dir = state.manager.get_captures_dir_str();
+    let size_formatted = if size_bytes < 1024 * 1024 {
+        format!("{:.1} KB", size_bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", size_bytes as f64 / (1024.0 * 1024.0))
+    };
+
+    Ok(Json(CapturesInfo {
+        count,
+        size_bytes,
+        size_formatted,
+        captures_dir,
+    }))
+}
+
+pub async fn clear_captures(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let deleted = state.manager.clear_captures().unwrap_or(0);
+    Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
+pub async fn cleanup_captures_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<CleanupCapturesRequest>,
+) -> Result<Json<CleanupCapturesResponse>, StatusCode> {
+    let (deleted_count, freed_bytes) = state
+        .manager
+        .cleanup_captures(payload.older_than_days, payload.max_total_mb)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (remaining_count, remaining_size) = state.manager.get_captures_info();
+
+    Ok(Json(CleanupCapturesResponse {
+        deleted_count,
+        freed_bytes,
+        remaining_count,
+        remaining_size,
+    }))
+}
+
+pub async fn open_captures_folder(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    state
+        .manager
+        .open_captures_in_explorer()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(serde_json::json!({ "opened": true })))
+}
+
+pub async fn serve_capture_file_handler(
+    Path(filename): Path<String>,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
+        return (StatusCode::FORBIDDEN, "Invalid filename").into_response();
+    }
+
+    let captures_dir = state.manager.get_captures_dir();
+    let file_path = captures_dir.join(&filename);
+
+    if !file_path.exists() || !file_path.is_file() {
+        return (StatusCode::NOT_FOUND, "Capture not found").into_response();
+    }
+
+    match std::fs::read(&file_path) {
+        Ok(data) => {
+            let mime = mime_guess::from_path(&filename).first_or_octet_stream();
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, mime.as_ref()),
+                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                ],
+                data,
+            )
+                .into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to read capture file",
+        )
+            .into_response(),
+    }
+}
+
+pub async fn list_captures_handler(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::session::CaptureItemDto>>, StatusCode> {
+    Ok(Json(state.manager.list_captures()))
+}
+
+pub async fn delete_capture_file_handler(
+    Path(filename): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
+        return Err((StatusCode::FORBIDDEN, "Invalid filename".to_string()));
+    }
+    match state.manager.delete_capture(&filename) {
+        Ok(true) => Ok(Json(
+            serde_json::json!({ "success": true, "filename": filename }),
+        )),
+        Ok(false) => Err((StatusCode::NOT_FOUND, "Capture not found".to_string())),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e)),
+    }
+}

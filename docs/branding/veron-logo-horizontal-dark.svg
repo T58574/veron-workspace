@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 256" width="726" height="256" role="img" aria-label="Veron Logo Horizontal Dark">
+  <title>Veron Logo (Horizontal Dark)</title>
+  <g id="symbol" transform="translate(48, 48) scale(0.625)">
+    <polygon fill="#F59E0B" points="44,52 90,52 128,90 166,52 212,52 128,136"/>
+    <polygon fill="#FBBF24" points="68,152 104,152 128,176 152,152 188,152 128,212"/>
+  </g>
+  <g id="wordmark"><polygon fill="#FFFFFF" points="260,80 278,80 296.0,144 314,80 332,80 305.0,176 287.0,176"/><path fill="#FFFFFF" d="
+      M 356 80 H 410 V 98 H 374 V 119 H 402 V 137 H 374 V 158 H 410 V 176 H 356 Z
+    "/><path fill="#FFFFFF" fill-rule="evenodd" d="
+      M 434 80 H 474 C 492 80 492 130 474 130 H 452 V 176 H 434 Z
+      M 452 98 H 470 C 478 98 478 114 470 114 H 452 Z
+    "/><polygon fill="#FFFFFF" points="458,126 478,126 494,176 476,176"/><path fill="#FFFFFF" fill-rule="evenodd" d="
+      M 542 80 H 562 C 586 80 586 104 586 104 V 152 C 586 176 562 176 562 176 H 542 C 518 176 518 152 518 152 V 104 C 518 80 542 80 542 80 Z
+      M 542 98 H 562 C 568 98 568 104 568 104 V 152 C 568 158 562 158 562 158 H 542 C 536 158 536 152 536 152 V 104 C 536 98 542 98 542 98 Z
+    "/><path fill="#FFFFFF" d="
+      M 610 80 H 628 L 660 158 V 80 H 678 V 176 H 660 L 628 98 V 176 H 610 Z
+    "/></g>
+</svg>

@@ -1,0 +1,218 @@
+import React from 'react';
+import { Download, Maximize2, Minimize2, Plus, RefreshCw, X } from 'lucide-react';
+import { SessionInfo } from '../../types';
+import { VeronStatusIndicator, IndicatorStatus } from '../VeronStatusIndicator';
+import { useI18n } from '../../i18n';
+
+interface TerminalHeaderProps {
+  isActive: boolean;
+  slotIndex?: number;
+  session: SessionInfo;
+  onStartDrag?: (slotIdx: number, session: SessionInfo, e: React.PointerEvent) => void;
+  sessionStatus: IndicatorStatus;
+  isStatusFading: boolean;
+  onDismissStatus: () => void;
+  isEditingName: boolean;
+  setIsEditingName: (val: boolean) => void;
+  newName: string;
+  setNewName: (val: string) => void;
+  onRename?: (newName: string) => void;
+  displayedProcess: string | null;
+  currentCwd: string;
+  isAntigravity?: boolean;
+  isAwaitingInput: boolean;
+  onReconnect?: () => void;
+  isExporting: boolean;
+  onExportSession: (e: React.MouseEvent) => void;
+  onSplit: () => void;
+  isMaximized: boolean;
+  onMaximize: () => void;
+  onClose: () => void;
+}
+
+export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
+  isActive,
+  slotIndex,
+  session,
+  onStartDrag,
+  sessionStatus,
+  isStatusFading,
+  onDismissStatus,
+  isEditingName,
+  setIsEditingName,
+  newName,
+  setNewName,
+  onRename,
+  displayedProcess,
+  currentCwd,
+  isAntigravity,
+  isAwaitingInput,
+  onReconnect,
+  isExporting,
+  onExportSession,
+  onSplit,
+  isMaximized,
+  onMaximize,
+  onClose,
+}) => {
+  const { t } = useI18n();
+
+  return (
+    <div
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest('button, input')) return;
+        if (slotIndex !== undefined && onStartDrag && session) {
+          onStartDrag(slotIndex, session, e);
+        }
+      }}
+      className={`h-9 px-3 flex items-center justify-between select-none border-b transition-colors duration-150 cursor-grab active:cursor-grabbing ${
+        isActive
+          ? 'bg-veron-cardHeader border-accent/30 text-veron-text'
+          : 'bg-veron-cardHeader/60 border-veron-borderSubtle text-veron-muted'
+      }`}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        {/* Branded Veron Status Indicator (Cascade Flow) */}
+        <VeronStatusIndicator
+          status={sessionStatus}
+          isFading={isStatusFading}
+          isAlive={session.is_alive}
+          size={14}
+          title={
+            sessionStatus === 'busy'
+              ? t.terminal.statusBusy
+              : sessionStatus === 'completed'
+              ? t.terminal.statusCompleted
+              : sessionStatus === 'failed'
+              ? t.terminal.statusFailed
+              : t.terminal.statusIdle
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismissStatus();
+          }}
+        />
+        {isEditingName ? (
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onBlur={() => {
+              setIsEditingName(false);
+              if (newName.trim() && newName !== session.name) {
+                onRename?.(newName.trim());
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                setIsEditingName(false);
+                if (newName.trim() && newName !== session.name) {
+                  onRename?.(newName.trim());
+                }
+              } else if (e.key === 'Escape') {
+                setIsEditingName(false);
+                setNewName(session.name);
+              }
+            }}
+            className="text-xs font-medium bg-veron-elevated border border-accent rounded px-1.5 py-0.5 text-veron-text outline-none w-28 shrink-0 font-mono"
+            autoFocus
+            onClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+            <span
+              onDoubleClick={() => setIsEditingName(true)}
+              title={
+                displayedProcess
+                  ? `${session.name} — ${displayedProcess} • ${currentCwd}\n${t.terminal.doubleClickRename}`
+                  : currentCwd
+                  ? `${session.name} • ${currentCwd}\n${t.terminal.doubleClickRename}`
+                  : `${session.name}\n${t.terminal.doubleClickRename}`
+              }
+              className={`text-xs shrink-0 max-w-[280px] truncate tracking-tight cursor-pointer transition-colors ${
+                isActive
+                  ? 'text-veron-text font-semibold'
+                  : 'text-veron-muted font-medium hover:text-veron-text'
+              }`}
+            >
+              {session.name}
+            </span>
+            {displayedProcess && (
+              <span
+                className={`text-xs font-normal truncate min-w-0 shrink pointer-events-none select-none transition-opacity ${
+                  isActive ? 'opacity-35 text-veron-text' : 'opacity-25 text-veron-muted'
+                }`}
+                title={displayedProcess}
+              >
+                — {displayedProcess}
+              </span>
+            )}
+          </div>
+        )}
+        {isAntigravity && isAwaitingInput && (
+          <span className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-accent/15 text-accent border border-accent/30 animate-pulse shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-accent shadow-[0_0_6px_var(--veron-accent-glow)]"></span>
+            {t.terminal.needsInput}
+          </span>
+        )}
+      </div>
+
+      {/* Action Controls */}
+      <div className="flex items-center gap-1">
+        {/* Manual Reconnect for remote sessions */}
+        {session?.server_id && (!session.is_alive || session.status === 'failed') && (
+          <button
+            onClick={onReconnect}
+            title={t.terminal.reconnectNow}
+            className="p-1 rounded text-veron-warning hover:text-veron-text hover:bg-veron-hover cursor-pointer transition-all duration-200 ease-apple press-scale"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {/* Export Session Log */}
+        <button
+          onClick={onExportSession}
+          disabled={isExporting}
+          title={t.terminal.exportLog}
+          className="p-1 rounded text-veron-muted hover:text-accent hover:bg-veron-hover cursor-pointer transition-all duration-200 ease-apple press-scale disabled:opacity-50"
+        >
+          <Download className={`w-3.5 h-3.5 ${isExporting ? 'animate-bounce text-accent' : ''}`} />
+        </button>
+
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onSplit();
+          }}
+          title={t.terminal.splitPane}
+          className="p-1 rounded text-veron-muted hover:text-veron-text hover:bg-veron-hover transition-all duration-200 ease-apple press-scale"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onMaximize();
+          }}
+          title={isMaximized ? t.terminal.restorePane : t.terminal.maximizePane}
+          className="p-1 rounded text-veron-muted hover:text-veron-text hover:bg-veron-hover transition-all duration-200 ease-apple press-scale"
+        >
+          {isMaximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+        </button>
+
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+          title={t.terminal.closeSession}
+          className="p-1 rounded text-veron-muted hover:text-red-400 hover:bg-veron-hover transition-all duration-200 ease-apple press-scale"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+};
