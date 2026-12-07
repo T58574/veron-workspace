@@ -74,3 +74,10 @@ desktop.ini
 
 # UI screenshot artifacts (npm run shots)
 artifacts/
+
+# Veron Mind (private cross-session memory - never commit)
+veron-mind/
+**/veron-mind/
+data/memory/
+MEMORY.md
+episodes/

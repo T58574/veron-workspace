@@ -10,6 +10,9 @@ use crate::media::{
     format_reply_context, infer_extension, sanitize_filename, save_incoming_file, AttachmentKind,
     SavedAttachment,
 };
+use crate::mind::{
+    MindStore, DEFAULT_MAX_EPISODES, DEFAULT_MAX_EPISODE_CHARS, DEFAULT_MAX_MAIN_CHARS,
+};
 use crate::notes::{Note, NoteSource, NotesStore};
 use crate::reminders::{
     compute_snooze_due, extract_reminder_text_from_message, parse_reminder_spec, RemindersStore,
@@ -24,7 +27,7 @@ use crate::ui;
 use crate::usage::{format_tokens, parse_token_budget, UsageStore};
 use crate::veron_client::VeronClient;
 use chrono::{Local, Utc};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -91,6 +94,8 @@ struct DaemonContext {
     usage: UsageStore,
     reminders: Mutex<RemindersStore>,
     notes: Mutex<NotesStore>,
+    mind: MindStore,
+    mind_injected_threads: AsyncMutex<HashSet<(i64, String)>>,
     chat_locks: ThreadLockMap,
     active_cancels: AsyncMutex<HashMap<(i64, String), CancelHandle>>,
     draft_cancels: AsyncMutex<HashMap<(i64, i64), CancelHandle>>,
@@ -362,6 +367,7 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
     let usage = UsageStore::load(config.usage_file());
     let reminders = Mutex::new(RemindersStore::new(config.reminders_file()));
     let notes = Mutex::new(NotesStore::new(config.notes_file()));
+    let mind = config.mind_store();
     let seed_draft_id = (Utc::now().timestamp_millis() & 0x3fff_ffff).max(1);
     let ctx = Arc::new(DaemonContext {
         cfg: config,
@@ -372,6 +378,8 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
         usage,
         reminders,
         notes,
+        mind,
+        mind_injected_threads: AsyncMutex::new(HashSet::new()),
         chat_locks: AsyncMutex::new(HashMap::new()),
         active_cancels: AsyncMutex::new(HashMap::new()),
         draft_cancels: AsyncMutex::new(HashMap::new()),
@@ -433,11 +441,16 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
     }
 
     tracing::info!(
-        "veron-bridge v{} started (allowed_users={}, agy={}, groq={})",
+        "veron-bridge v{} started (allowed_users={}, agy={}, groq={}, mind={})",
         env!("CARGO_PKG_VERSION"),
         ctx.cfg.allowed_user_ids.len(),
         ctx.cfg.agy_bin.as_deref().unwrap_or("disabled"),
         if ctx.groq.is_configured() {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        if ctx.cfg.mind_enabled {
             "enabled"
         } else {
             "disabled"
@@ -2834,6 +2847,31 @@ async fn download_incoming_attachment(
     Ok(None)
 }
 
+fn compose_agy_prompt_with_mind(
+    mind: &MindStore,
+    mind_enabled: bool,
+    should_inject: bool,
+    user_prompt: &str,
+) -> String {
+    if !mind_enabled || !should_inject {
+        return user_prompt.to_string();
+    }
+    let instr = mind.instructions();
+    let mem_ctx = mind.build_context(
+        DEFAULT_MAX_MAIN_CHARS,
+        DEFAULT_MAX_EPISODE_CHARS,
+        DEFAULT_MAX_EPISODES,
+    );
+    let mut block = format!("[Runtime context: veron-mind\n{}", instr);
+    if !mem_ctx.is_empty() {
+        block.push_str("\n\n");
+        block.push_str(&mem_ctx);
+    }
+    block.push_str("]\n\n");
+    block.push_str(user_prompt);
+    block
+}
+
 async fn handle_agent_prompt(
     ctx: Arc<DaemonContext>,
     chat_id: i64,
@@ -2943,6 +2981,19 @@ async fn handle_agent_prompt(
     let conv_id = sess.thread_conversation_id(&thread_key).map(str::to_string);
     let effective_model = sess.model.or_else(|| ctx.cfg.agy_model.clone());
     let model_label = effective_model.as_deref().unwrap_or("default").to_string();
+    let should_inject_mind = if ctx.cfg.mind_enabled {
+        let mut injected = ctx.mind_injected_threads.lock().await;
+        let first_in_session = injected.insert((chat_id, thread_key.clone()));
+        conv_id.is_none() || first_in_session
+    } else {
+        false
+    };
+    let effective_prompt = compose_agy_prompt_with_mind(
+        &ctx.mind,
+        ctx.cfg.mind_enabled,
+        should_inject_mind,
+        &prompt,
+    );
     let req = AgyRequest {
         bin: agy_bin.clone(),
         workdir: ctx.cfg.agy_workdir.clone(),
@@ -2951,7 +3002,7 @@ async fn handle_agent_prompt(
         effort: sess.effort.unwrap_or_else(|| ctx.cfg.agy_effort.clone()),
         model: effective_model,
         conversation_id: conv_id,
-        prompt,
+        prompt: effective_prompt,
     };
 
     let cancel = CancelHandle::new();
@@ -3547,5 +3598,29 @@ mod tests {
         assert_eq!(ids, vec![101, 102, 103]);
         assert_eq!(caption, "Compare these screenshots\nFocus on the error box");
         assert!(reply.is_none());
+    }
+
+    #[test]
+    fn compose_agy_prompt_with_mind_injects_and_respects_flags() {
+        let dir = std::env::temp_dir().join(format!("vb_daemon_mind_{}", uuid::Uuid::new_v4()));
+        let store = MindStore::new(dir.clone());
+        store.ensure_files().unwrap();
+        std::fs::write(store.memory_file(), "# Memory\n- 2026-05-01 Likes Rust").unwrap();
+
+        let injected = compose_agy_prompt_with_mind(&store, true, true, "Hello agent");
+        assert!(injected.starts_with("[Runtime context: veron-mind\n"));
+        assert!(injected.contains("Long-term cross-session memory:"));
+        assert!(injected.contains("Likes Rust"));
+        assert!(injected.ends_with("]\n\nHello agent"));
+
+        // Disabled flag leaves prompt untouched
+        let disabled = compose_agy_prompt_with_mind(&store, false, true, "Hello agent");
+        assert_eq!(disabled, "Hello agent");
+
+        // Subsequent turn with should_inject=false leaves prompt untouched
+        let skipped = compose_agy_prompt_with_mind(&store, true, false, "Hello agent");
+        assert_eq!(skipped, "Hello agent");
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

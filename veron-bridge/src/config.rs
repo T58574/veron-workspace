@@ -26,6 +26,8 @@ pub struct BridgeConfig {
     pub groq_whisper_model: String,
     pub groq_whisper_language: Option<String>,
     pub groq_whisper_prompt: Option<String>,
+    pub mind_dir: PathBuf,
+    pub mind_enabled: bool,
 }
 
 impl BridgeConfig {
@@ -47,6 +49,10 @@ impl BridgeConfig {
 
     pub fn media_dir(&self) -> PathBuf {
         self.data_dir.join("media")
+    }
+
+    pub fn mind_store(&self) -> crate::mind::MindStore {
+        crate::mind::MindStore::new(self.mind_dir.clone())
     }
 
     pub fn media_policy(&self) -> crate::media::MediaPolicy {
@@ -263,6 +269,14 @@ impl BridgeConfig {
             }
         };
 
+        let mind_dir_raw = get("VERON_MIND_DIR", "");
+        let mind_dir = if mind_dir_raw.trim().is_empty() {
+            home.join(".local").join("share").join("veron-mind")
+        } else {
+            expand(&mind_dir_raw)
+        };
+        let mind_enabled = parse_bool(&get("VERON_MIND_ENABLED", "true"), true);
+
         Self {
             data_dir,
             telegram_bot_token: get("TELEGRAM_BOT_TOKEN", ""),
@@ -287,6 +301,8 @@ impl BridgeConfig {
             groq_whisper_model,
             groq_whisper_language,
             groq_whisper_prompt,
+            mind_dir,
+            mind_enabled,
         }
     }
 }
@@ -323,6 +339,14 @@ pub fn parse_i64_list(raw: &str) -> Vec<i64> {
     raw.split(',')
         .filter_map(|part| part.trim().parse::<i64>().ok())
         .collect()
+}
+
+pub fn parse_bool(raw: &str, default: bool) -> bool {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => true,
+        "0" | "false" | "no" | "off" => false,
+        _ => default,
+    }
 }
 
 /// Atomically writes private state/data files using a unique temp file and rename.
@@ -501,6 +525,33 @@ mod tests {
             assert_eq!(file_mode, 0o600);
             assert_eq!(dir_mode, 0o700);
         }
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mind_config_loads_defaults_and_overrides() {
+        let dir = std::env::temp_dir().join(format!("vb_mind_cfg_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".env");
+        let custom_mind = dir.join("custom-mind");
+        std::fs::write(
+            &file,
+            format!(
+                "VERON_MIND_DIR={}\nVERON_MIND_ENABLED=false\n",
+                custom_mind.display()
+            ),
+        )
+        .unwrap();
+
+        let cfg = BridgeConfig::load(Some(&file));
+        assert_eq!(cfg.mind_dir, custom_mind);
+        assert!(!cfg.mind_enabled);
+        assert_eq!(cfg.mind_store().root(), custom_mind.as_path());
+
+        let default_cfg = BridgeConfig::load(Some(Path::new("/nonexistent/.env")));
+        assert!(default_cfg.mind_enabled);
+        assert!(default_cfg.mind_dir.ends_with("veron-mind"));
 
         let _ = std::fs::remove_dir_all(dir);
     }

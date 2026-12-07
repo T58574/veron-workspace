@@ -1,26 +1,12 @@
-mod agy;
-mod config;
-mod daemon;
-mod format;
-mod groq;
-mod media;
-mod notes;
-mod reminders;
-mod rich;
-mod state;
-mod telegram;
-mod telemetry;
-mod ui;
-mod usage;
-mod veron_client;
-
 use clap::{Parser, Subcommand};
-use config::BridgeConfig;
-use notes::{NoteSource, NotesStore};
-use reminders::{parse_reminder_spec, RemindersStore};
 use std::path::PathBuf;
-use telegram::TelegramClient;
-use veron_client::VeronClient;
+use veron_bridge::config::BridgeConfig;
+use veron_bridge::daemon;
+use veron_bridge::mind::{run_mind_command, MindCommand};
+use veron_bridge::notes::{NoteSource, NotesStore};
+use veron_bridge::reminders::{parse_reminder_spec, RemindersStore};
+use veron_bridge::telegram::TelegramClient;
+use veron_bridge::veron_client::VeronClient;
 
 #[derive(Parser)]
 #[command(
@@ -133,6 +119,12 @@ enum Commands {
         voice: bool,
         /// Note text to save
         text: Vec<String>,
+    },
+
+    /// Inspect or append to cross-session markdown memory (veron-mind)
+    Mind {
+        #[command(subcommand)]
+        action: MindCommand,
     },
 
     /// Print version string
@@ -435,6 +427,10 @@ async fn run(command: Commands, cfg: BridgeConfig) -> Result<i32, String> {
             let item = store.add(&text.join(" "), source)?;
             println!("{}", serde_json::to_string(&item).unwrap_or_default());
             Ok(0)
+        }
+        Commands::Mind { action } => {
+            let store = cfg.mind_store();
+            run_mind_command(action, &store)
         }
     }
 }

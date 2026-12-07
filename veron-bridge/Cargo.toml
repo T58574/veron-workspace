@@ -5,9 +5,17 @@ edition = "2021"
 description = "Lightweight Rust Telegram + Veron reverse-tunnel bridge daemon and CLI"
 license = "MIT"
 
+[lib]
+name = "veron_bridge"
+path = "src/lib.rs"
+
 [[bin]]
 name = "veron-bridge"
 path = "src/main.rs"
+
+[[bin]]
+name = "veron-mind"
+path = "src/bin/veron_mind.rs"
 
 [dependencies]
 tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "time", "process", "signal", "fs"] }
