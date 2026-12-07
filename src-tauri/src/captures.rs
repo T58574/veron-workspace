@@ -405,7 +405,10 @@ sys.stdout.buffer.write(buf.getvalue())
             .by_index(i)
             .map_err(|e| format!("Corrupt zip entry: {}", e))?;
 
-        let raw_name = file.name().to_string();
+        let Ok(raw_name_cow) = file.name() else {
+            continue;
+        };
+        let raw_name = raw_name_cow.to_string();
         let safe_name = sanitize_filename(&raw_name);
 
         if safe_name.is_empty()

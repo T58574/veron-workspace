@@ -155,9 +155,7 @@ export const FileTransferLocalPanel: React.FC<FileTransferLocalPanelProps> = ({
         <input
           ref={folderInputRef}
           type="file"
-          // @ts-ignore
           webkitdirectory=""
-          directory=""
           multiple
           className="hidden"
           onChange={handleFolderChange}

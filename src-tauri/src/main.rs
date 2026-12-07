@@ -322,7 +322,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         auth_token_for_server,
                     );
                     let make_service = router.into_make_service_with_connect_info::<SocketAddr>();
-                    if let Err(e) = axum::serve(listener, make_service).tcp_nodelay(true).await {
+                    use axum::serve::ListenerExt;
+                    let listener = listener.tap_io(|tcp_stream| {
+                        let _ = tcp_stream.set_nodelay(true);
+                    });
+                    if let Err(e) = axum::serve(listener, make_service).await {
                         tracing::error!("Axum server error: {}", e);
                     }
                 }
@@ -455,13 +459,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }));
 
             let p_menu = proxy.clone();
-            MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |ev: MenuEvent| {
                 if ev.id == open_id {
                     let _ = p_menu.send_event(BrowserEvent::TrayShow);
                 } else if ev.id == quit_id {
                     let _ = p_menu.send_event(BrowserEvent::TrayQuit);
                 }
-            }));
+            })));
         }
 
         tray_icon::Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64)

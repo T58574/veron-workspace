@@ -3100,15 +3100,14 @@ async fn handle_agent_prompt(
                     }
                     AgyProgress::Step { elapsed_secs, step } => {
                         let html = format!("<i>▸ {} · {}s</i>", escape_html(&step), elapsed_secs);
-                        if html != last_payload {
-                            if progress_tg
+                        if html != last_payload
+                            && progress_tg
                                 .send_message_draft(chat_id, topic_id, did, &html, true, true, true)
                                 .await
                                 .is_ok()
-                            {
-                                last_payload = html;
-                                last_sent_at = Instant::now();
-                            }
+                        {
+                            last_payload = html;
+                            last_sent_at = Instant::now();
                         }
                     }
                     AgyProgress::Streaming { full_text, .. } => {

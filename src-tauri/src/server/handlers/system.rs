@@ -259,8 +259,11 @@ pub async fn toggle_lan_handler(
                                     }
                                 }
                             };
+                            use axum::serve::ListenerExt;
+                            let listener = listener.tap_io(|tcp_stream| {
+                                let _ = tcp_stream.set_nodelay(true);
+                            });
                             if let Err(e) = axum::serve(listener, make_service)
-                                .tcp_nodelay(true)
                                 .with_graceful_shutdown(shutdown)
                                 .await
                             {

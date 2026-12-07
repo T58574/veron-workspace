@@ -18,19 +18,19 @@ name = "veron-mind"
 path = "src/bin/veron_mind.rs"
 
 [dependencies]
-tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "time", "process", "signal", "fs"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "process", "signal", "fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "multipart"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
-uuid = { version = "1.11", features = ["v4"] }
-base64 = "0.22"
-clap = { version = "4.5", features = ["derive"] }
+uuid = { version = "1.29", features = ["v4"] }
+base64 = "0.23"
+clap = { version = "4.6", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
-tokio = { version = "1.40", features = ["net", "io-util"] }
+tokio = { version = "1.54", features = ["net", "io-util"] }
 
 [profile.release]
 lto = true

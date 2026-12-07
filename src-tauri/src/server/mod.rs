@@ -288,23 +288,23 @@ pub fn create_router(state: AppState) -> Router {
             get(handlers::sessions::list_sessions).post(handlers::sessions::create_session),
         )
         .route(
-            "/api/sessions/:id",
+            "/api/sessions/{id}",
             delete(handlers::sessions::close_session).patch(handlers::sessions::rename_session),
         )
         .route(
-            "/api/sessions/:id/resize",
+            "/api/sessions/{id}/resize",
             post(handlers::sessions::resize_session),
         )
         .route(
-            "/api/sessions/:id/input",
+            "/api/sessions/{id}/input",
             post(handlers::sessions::send_session_input),
         )
         .route(
-            "/api/sessions/:id/reconnect",
+            "/api/sessions/{id}/reconnect",
             post(handlers::sessions::reconnect_session),
         )
         .route(
-            "/api/sessions/:id/export",
+            "/api/sessions/{id}/export",
             get(handlers::sessions::export_session_history),
         )
         // Capture & screenshot upload routes
@@ -335,7 +335,7 @@ pub fn create_router(state: AppState) -> Router {
             get(handlers::captures::list_captures_handler),
         )
         .route(
-            "/api/captures/file/:filename",
+            "/api/captures/file/{filename}",
             get(handlers::captures::serve_capture_file_handler)
                 .delete(handlers::captures::delete_capture_file_handler),
         )
@@ -345,30 +345,30 @@ pub fn create_router(state: AppState) -> Router {
             get(handlers::workspaces::list_workspaces).post(handlers::workspaces::create_workspace),
         )
         .route(
-            "/api/workspaces/:id",
+            "/api/workspaces/{id}",
             delete(handlers::workspaces::delete_workspace)
                 .patch(handlers::workspaces::rename_workspace),
         )
         // Workspace file transfer & archive routes
         .route(
-            "/api/workspaces/:id/files",
+            "/api/workspaces/{id}/files",
             get(handlers::files::list_workspace_files),
         )
         .route(
-            "/api/workspaces/:id/files/upload",
+            "/api/workspaces/{id}/files/upload",
             post(handlers::files::upload_workspace_file)
                 .layer(DefaultBodyLimit::max(1024 * 1024 * 1024)),
         )
         .route(
-            "/api/workspaces/:id/files/download",
+            "/api/workspaces/{id}/files/download",
             get(handlers::files::download_workspace_archive),
         )
         .route(
-            "/api/workspaces/:id/files/mkdir",
+            "/api/workspaces/{id}/files/mkdir",
             post(handlers::files::create_workspace_folder),
         )
         .route(
-            "/api/workspaces/:id/files/delete",
+            "/api/workspaces/{id}/files/delete",
             delete(handlers::files::delete_workspace_file),
         )
         // Direct Server Filesystem routes (Linux VPS file manager)
@@ -403,23 +403,23 @@ pub fn create_router(state: AppState) -> Router {
                 .post(handlers::servers::save_server_handler),
         )
         .route(
-            "/api/servers/:id",
+            "/api/servers/{id}",
             delete(handlers::servers::delete_server_handler),
         )
         .route(
-            "/api/servers/:id/connect",
+            "/api/servers/{id}/connect",
             post(handlers::servers::connect_server_handler),
         )
         .route(
-            "/api/servers/:id/setup-key",
+            "/api/servers/{id}/setup-key",
             post(handlers::servers::setup_server_key_handler),
         )
         .route(
-            "/api/servers/:id/sync-captures",
+            "/api/servers/{id}/sync-captures",
             post(handlers::servers::sync_server_captures_handler),
         )
         .route(
-            "/api/servers/:id/clear-captures",
+            "/api/servers/{id}/clear-captures",
             post(handlers::servers::clear_server_captures_handler),
         )
         .route(
@@ -427,11 +427,11 @@ pub fn create_router(state: AppState) -> Router {
             get(handlers::servers::get_ssh_public_key_handler),
         )
         .route(
-            "/api/servers/:id/bridge/status",
+            "/api/servers/{id}/bridge/status",
             get(handlers::bridge::get_server_bridge_status_handler),
         )
         .route(
-            "/api/servers/:id/bridge/install",
+            "/api/servers/{id}/bridge/install",
             post(handlers::bridge::install_server_bridge_handler),
         )
         // Named configs & built-in editor routes
@@ -441,17 +441,17 @@ pub fn create_router(state: AppState) -> Router {
                 .post(handlers::configs::save_config_handler),
         )
         .route(
-            "/api/configs/:id",
+            "/api/configs/{id}",
             delete(handlers::configs::delete_config_handler),
         )
         .route(
-            "/api/configs/:id/content",
+            "/api/configs/{id}/content",
             get(handlers::configs::get_config_content_handler)
                 .put(handlers::configs::save_config_content_handler)
                 .layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
         )
         .route(
-            "/api/configs/:id/restart",
+            "/api/configs/{id}/restart",
             post(handlers::configs::restart_config_service_handler),
         )
         // LAN on-demand controls
@@ -510,7 +510,7 @@ pub fn create_router(state: AppState) -> Router {
         )
         // WebSocket terminal multiplexer route
         .route(
-            "/ws/terminal/:id",
+            "/ws/terminal/{id}",
             get(handlers::terminal_ws::ws_terminal_handler),
         )
         // Static file SPA fallback

@@ -61,7 +61,7 @@ pub async fn handle_terminal_socket(
     let (initial_hist, mut last_synced_seq) = session.output.snapshot();
 
     if !initial_hist.is_empty() {
-        let _ = ws_sender.send(Message::Binary(initial_hist)).await;
+        let _ = ws_sender.send(Message::Binary(initial_hist.into())).await;
     }
 
     let output = session.output.clone();
@@ -92,7 +92,7 @@ pub async fn handle_terminal_socket(
                                 continue;
                             }
                             last_synced_seq = chunk.seq;
-                            if ws_sender.send(Message::Binary(chunk.data)).await.is_err() {
+                            if ws_sender.send(Message::Binary(chunk.data.into())).await.is_err() {
                                 break;
                             }
                         }
@@ -100,7 +100,7 @@ pub async fn handle_terminal_socket(
                             tracing::warn!("Terminal WS stream lagged by {} messages, recovering from history", missed);
                             let (payload, new_seq) = output.recovery();
                             last_synced_seq = new_seq;
-                            if ws_sender.send(Message::Binary(payload)).await.is_err() {
+                            if ws_sender.send(Message::Binary(payload.into())).await.is_err() {
                                 break;
                             }
                         }
@@ -117,7 +117,7 @@ pub async fn handle_terminal_socket(
                         tracing::warn!("WebSocket zombie detected (no pong in 60s), closing");
                         break;
                     }
-                    if ws_sender.send(Message::Ping(vec![])).await.is_err() {
+                    if ws_sender.send(Message::Ping(axum::body::Bytes::new())).await.is_err() {
                         break;
                     }
                 }

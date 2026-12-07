@@ -161,7 +161,9 @@ pub fn extract_zip_archive_safe(
             continue;
         }
 
-        let raw_path = file.mangled_name();
+        let Ok(raw_path) = file.mangled_name() else {
+            continue;
+        };
         let raw_str = raw_path.to_string_lossy();
         if raw_str.contains(':') || raw_str.starts_with('/') || raw_str.starts_with('\\') {
             continue;

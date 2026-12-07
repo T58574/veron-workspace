@@ -305,8 +305,12 @@ fn test_local_fs_path_confinement() {
     }
 
     // 3. Traversal out of the home directory is refused.
+    #[cfg(windows)]
+    let traversal_target = format!("{}/../../Windows", home.display());
+    #[cfg(not(windows))]
+    let traversal_target = format!("{}/../../etc", home.display());
     assert_eq!(
-        resolve_local_fs_path(Some(&format!("{}/../../etc", home.display())), &roots),
+        resolve_local_fs_path(Some(&traversal_target), &roots),
         Err(StatusCode::FORBIDDEN)
     );
 

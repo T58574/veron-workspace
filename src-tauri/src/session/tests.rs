@@ -297,7 +297,7 @@ fn test_remote_server_persistence_and_command_builder() {
         host: "192.168.1.100".to_string(),
         port: 2222,
         user: "root".to_string(),
-        key_path: Some("C:\\Users\\user\\.ssh\\id_ed25519".to_string()),
+        key_path: Some("C:\\Users\\example\\.ssh\\id_ed25519".to_string()),
         default_cwd: Some("/workspace".to_string()),
         reverse_tunnel: true,
         reverse_port: Some(4568),
@@ -769,9 +769,14 @@ async fn test_history_is_written_before_the_broadcast() {
     ));
     let sm = SessionManager::with_captures_dir(temp_dir.join("captures"));
 
+    #[cfg(windows)]
+    let test_shell = Some("cmd.exe".to_string());
+    #[cfg(not(windows))]
+    let test_shell = None;
+
     let info = sm
         .create_session(
-            None,
+            test_shell,
             None,
             Some("Race Probe".to_string()),
             Some("default".to_string()),
@@ -786,11 +791,16 @@ async fn test_history_is_written_before_the_broadcast() {
     let session = sm.get_session(&info.id).expect("session present");
     let mut rx = session.output.subscribe();
 
-    // Drain whatever the shell printed on startup.
-    while tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv())
-        .await
-        .is_ok()
-    {}
+    // Drain whatever the shell printed on startup, answering ConPTY's DSR
+    // (`\x1b[6n`) cursor-position probe just like xterm.js does.
+    while let Ok(Ok(chunk)) =
+        tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
+    {
+        if chunk.data.windows(4).any(|w| w == b"\x1b[6n") {
+            let pty = session.pty.lock();
+            let _ = pty.write_input(b"\x1b[1;1R");
+        }
+    }
 
     let eol = if cfg!(target_os = "windows") {
         "\r"
