@@ -12,28 +12,8 @@ use super::cookies::{
 };
 use super::html::{inject_script, parse_proxy_query, rewrite_root_paths};
 use super::stealth::{build_stealth_script, is_tracker_or_telemetry};
-use super::test_page::browser_test_page_handler;
+use super::test_page::{browser_test_page_handler, escape_html};
 use super::tunnel::ensure_socks_tunnel;
-
-/// Escapes text for safe interpolation into an HTML document.
-///
-/// The error page is served from the Veron origin, the same origin as the
-/// API — an unescaped URL in the message would be a reflected XSS with
-/// access to the browser token cookie.
-pub(crate) fn escape_html(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
 
 fn render_error_page(title: &str, message: &str) -> Response {
     let html = format!(

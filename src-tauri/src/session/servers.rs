@@ -129,6 +129,7 @@ impl SessionManager {
         self.build_ssh_command_with_context(server, custom_cmd, None, None)
     }
 
+    #[cfg(test)]
     pub fn build_ssh_command_with_context(
         &self,
         server: &RemoteServer,

@@ -1,10 +1,5 @@
-import React, { useCallback } from 'react';
+import React, { Suspense, lazy, useCallback } from 'react';
 import { AppView } from './AppRail';
-import { SettingsView } from './settings';
-import { CapturesGalleryView } from './CapturesGalleryView';
-import { ConfigsView } from './ConfigsView';
-import { FileTransferModal } from './FileTransferModal';
-import { RemoteModal } from './RemoteModal';
 import { CapturesInfo, CapturePathFormat, SystemInfo, Workspace } from '../types';
 import { SavedCustomTheme, ThemeSettings, VeronTheme } from '../services/theme';
 import {
@@ -15,6 +10,22 @@ import {
   clearServerCaptures,
 } from '../services/api';
 import { loadServers } from '../services/serverRegistry';
+
+const SettingsView = lazy(() =>
+  import('./settings').then((m) => ({ default: m.SettingsView }))
+);
+const CapturesGalleryView = lazy(() =>
+  import('./CapturesGalleryView').then((m) => ({ default: m.CapturesGalleryView }))
+);
+const ConfigsView = lazy(() =>
+  import('./ConfigsView').then((m) => ({ default: m.ConfigsView }))
+);
+const FileTransferModal = lazy(() =>
+  import('./FileTransferModal').then((m) => ({ default: m.FileTransferModal }))
+);
+const RemoteModal = lazy(() =>
+  import('./RemoteModal').then((m) => ({ default: m.RemoteModal }))
+);
 
 export interface AppOverlayViewsProps {
   activeView: AppView;
@@ -112,15 +123,18 @@ export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
         return;
       }
       onToast('Очистка снимков на VPS серверах...');
-      let totalDeleted = 0;
-      for (const server of srvs) {
-        try {
-          const res = await clearServerCaptures(server.id);
-          totalDeleted += res.deleted_count;
-        } catch (err) {
-          console.warn(`Failed to clear captures on server ${server.name}:`, err);
-        }
-      }
+      const results = await Promise.all(
+        srvs.map(async (server) => {
+          try {
+            const res = await clearServerCaptures(server.id);
+            return res.deleted_count;
+          } catch (err) {
+            console.warn(`Failed to clear captures on server ${server.name}:`, err);
+            return 0;
+          }
+        })
+      );
+      const totalDeleted = results.reduce((sum, count) => sum + count, 0);
       if (totalDeleted > 0) {
         onToast(`Удалено с серверов VPS: ${totalDeleted} снимков`);
       } else {
@@ -141,7 +155,7 @@ export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
   }, [setCapturesInfo]);
 
   return (
-    <>
+    <Suspense fallback={null}>
       {/* Dedicated Full-Screen Settings View */}
       {activeView === 'settings' && (
         <SettingsView
@@ -189,19 +203,23 @@ export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
       )}
 
       {/* File & Archive Transfer Modal */}
-      <FileTransferModal
-        isOpen={isFileTransferModalOpen}
-        onClose={() => setIsFileTransferModalOpen(false)}
-        workspaces={workspaces}
-        activeWorkspaceId={transferTargetWsId || activeWsId}
-      />
+      {isFileTransferModalOpen && (
+        <FileTransferModal
+          isOpen={isFileTransferModalOpen}
+          onClose={() => setIsFileTransferModalOpen(false)}
+          workspaces={workspaces}
+          activeWorkspaceId={transferTargetWsId || activeWsId}
+        />
+      )}
 
       {/* Local Wi-Fi Remote Modal */}
-      <RemoteModal
-        isOpen={isRemoteModalOpen}
-        onClose={() => setIsRemoteModalOpen(false)}
-        systemInfo={systemInfo}
-      />
-    </>
+      {isRemoteModalOpen && (
+        <RemoteModal
+          isOpen={isRemoteModalOpen}
+          onClose={() => setIsRemoteModalOpen(false)}
+          systemInfo={systemInfo}
+        />
+      )}
+    </Suspense>
   );
 };

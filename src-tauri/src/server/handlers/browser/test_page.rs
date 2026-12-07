@@ -4,12 +4,28 @@ use axum::{
     response::Response,
 };
 
+/// Escapes text for safe interpolation into an HTML document.
+pub(crate) fn escape_html(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub async fn browser_test_page_handler(uri: axum::http::Uri) -> Response {
     let query_str = uri.query().unwrap_or("");
     let query_display = if query_str.is_empty() {
         "Параметры отсутствуют (чистый GET)".to_string()
     } else {
-        crate::server::handlers::browser::proxy::escape_html(query_str)
+        escape_html(query_str)
     };
 
     let html = format!(

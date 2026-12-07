@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   X,
   Check,
@@ -86,7 +86,7 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
   // -------------------------------------------------------------------------
   // 2. Load Directory Contents (Remote Server over SSH or Local Fallback)
   // -------------------------------------------------------------------------
-  const loadServerDirectory = async (serverId: string, targetPath: string) => {
+  const loadServerDirectory = useCallback(async (serverId: string, targetPath: string) => {
     if (!targetPath) return;
     setIsLoadingServer(true);
     setServerError(null);
@@ -96,12 +96,12 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
       setServerCurrentPath(res.current_path);
       setServerParentPath(res.parent_path || null);
       setPathInput(res.current_path);
-    } catch (e: any) {
-      setServerError(e.message || 'Failed to load directory contents from server');
+    } catch (e: unknown) {
+      setServerError(e instanceof Error ? e.message : 'Failed to load directory contents from server');
     } finally {
       setIsLoadingServer(false);
     }
-  };
+  }, []);
 
   // -------------------------------------------------------------------------
   // 1. Initial Load: Retrieve Real Server Connections from Local Veron
@@ -137,16 +137,16 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
           loadServerDirectory('local', fallbackPath);
         }
       })
-      .catch((err: any) => {
+      .catch((err: unknown) => {
         if (!isMounted) return;
-        setServerError(err.message || 'Failed to load servers from Veron');
+        setServerError(err instanceof Error ? err.message : 'Failed to load servers from Veron');
         setIsLoadingServer(false);
       });
 
     return () => {
       isMounted = false;
     };
-  }, [isOpen, workspacesRef, activeWorkspaceIdRef]);
+  }, [isOpen, workspacesRef, activeWorkspaceIdRef, loadServerDirectory]);
 
   const handleSelectServer = (srvId: string) => {
     setSelectedServerId(srvId);

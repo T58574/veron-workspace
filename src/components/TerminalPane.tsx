@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { CapturePathFormat, SessionInfo } from '../types';
 import { exportSessionLog } from '../services/api';
@@ -69,34 +69,30 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
 
-  const [currentCwd, setCurrentCwd] = useState<string>(session?.cwd || '');
-  const [isEditingName, setIsEditingName] = useState(false);
-  const [newName, setNewName] = useState(session?.name || '');
+  const [currentCwd, setCurrentCwd] = useState<string>('');
+  const [isEditingName, setIsEditingNameState] = useState(false);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
 
   const sessionId = session?.id;
   const sessionCwd = session?.cwd;
   const sessionName = session?.name;
+  const effectiveCwd = currentCwd || sessionCwd || '';
+  const newName = isEditingName ? (nameDraft ?? sessionName ?? '') : (sessionName ?? '');
+  const isLoading = Boolean(sessionId && loadedSessionId !== sessionId);
 
-  useEffect(() => {
-    if (sessionCwd) {
-      setCurrentCwd((prev) => (prev ? prev : sessionCwd));
+  const setIsEditingName = useCallback((editing: boolean) => {
+    setIsEditingNameState(editing);
+    if (!editing) {
+      setNameDraft(null);
     }
-  }, [sessionCwd]);
+  }, []);
 
   useEffect(() => {
-    setNewName(sessionName || '');
-  }, [sessionName]);
-
-  useEffect(() => {
-    if (!sessionId) {
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
+    if (!sessionId) return;
     const timer = setTimeout(() => {
-      setIsLoading(false);
+      setLoadedSessionId(sessionId);
     }, 400);
     return () => clearTimeout(timer);
   }, [sessionId]);
@@ -276,10 +272,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         isEditingName={isEditingName}
         setIsEditingName={setIsEditingName}
         newName={newName}
-        setNewName={setNewName}
+        setNewName={setNameDraft}
         onRename={onRename}
         displayedProcess={displayedProcess}
-        currentCwd={currentCwd}
+        currentCwd={effectiveCwd}
         isAntigravity={isAntigravity}
         isAwaitingInput={isAwaitingInput}
         onReconnect={onReconnect}

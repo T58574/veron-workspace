@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Check, Save } from 'lucide-react';
 import { SettingRow } from '../ui/SettingRow';
 import { CapturePathFormat } from '../../../types';
@@ -18,11 +18,10 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
   onSetCapturePathFormat,
 }) => {
   const { t, language, setLanguage } = useI18n();
-  const [cwdInput, setCwdInput] = useState(defaultCwd);
+  const [cwdDraft, setCwdDraft] = useState<string | null>(null);
+  const cwdInput = cwdDraft ?? defaultCwd;
   const [isSavingCwd, setIsSavingCwd] = useState(false);
   const [cwdSaved, setCwdSaved] = useState(false);
-
-  useEffect(() => { setCwdInput(defaultCwd); }, [defaultCwd]);
 
   const handleSaveCwd = async () => {
     const val = cwdInput.trim();
@@ -30,6 +29,7 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
     setIsSavingCwd(true);
     try {
       await onSaveDefaultCwd(val);
+      setCwdDraft(null);
       setCwdSaved(true);
       setTimeout(() => setCwdSaved(false), 2000);
     } finally {
@@ -87,7 +87,7 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
               <input
                 type="text"
                 value={cwdInput}
-                onChange={(e) => setCwdInput(e.target.value)}
+                onChange={(e) => setCwdDraft(e.target.value)}
                 placeholder={t.settings.general.defaultCwdPlaceholder}
                 className="flex-1 px-3 py-1.5 rounded-xl bg-veron-elevated border border-veron-border text-veron-text text-xs focus:outline-none focus:border-accent font-mono transition-colors"
               />

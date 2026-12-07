@@ -117,12 +117,12 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
    * The clipboard is only touched when the user asks for it: an automatic
    * annotation must not overwrite what the user copied.
    */
-  const attachPageToAgent = async (url: string, copyToClipboard: boolean) => {
-    const title = activeTab.title || getDomainFromUrl(url);
-    const annotationText = `[${interpolate(t.browser.annotationPrompt, { title, url })}] `;
+  const attachPageToAgent = async (pageUrl: string, copyToClipboard: boolean) => {
+    const title = activeTab.title || getDomainFromUrl(pageUrl);
+    const annotationText = `[${interpolate(t.browser.annotationPrompt, { title, url: pageUrl })}] `;
     try {
       if (copyToClipboard) {
-        await copyToGlobalClipboard(url);
+        await copyToGlobalClipboard(pageUrl);
       }
       if (activeSessionId) {
         await sendSessionInput(activeSessionId, annotationText);
@@ -150,9 +150,9 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const attachPageRef = useLatest(attachPageToAgent);
   const annotationModeRef = useLatest(browserPreferences.annotationScreenshots);
   const handlePageChanged = useCallback(
-    (url: string) => {
+    (pageUrl: string) => {
       if (annotationModeRef.current !== 'always') return;
-      attachPageRef.current(url, false).catch(() => {});
+      attachPageRef.current(pageUrl, false).catch(() => {});
     },
     [annotationModeRef, attachPageRef]
   );
@@ -183,7 +183,7 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   // Ctrl+F opens the find bar inside the page. The terminal has its own
   // search and handles the shortcut itself, so the panes are skipped.
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
+    const handleFindShortcut = (event: KeyboardEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       if (event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== 'f' && event.code !== 'KeyF') return;
@@ -195,8 +195,8 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
       sendNativeBrowserAction('find').catch(() => {});
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleFindShortcut);
+    return () => window.removeEventListener('keydown', handleFindShortcut);
   }, []);
 
   // The servers for the proxy routing. The registry knows which of them are

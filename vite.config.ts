@@ -19,6 +19,9 @@ export default defineConfig({
           if (id.includes('@xterm')) {
             return 'xterm';
           }
+          if (id.includes('@codemirror') || id.includes('@lezer')) {
+            return 'codemirror';
+          }
           if (id.includes('react') || id.includes('lucide-react')) {
             return 'vendor';
           }
