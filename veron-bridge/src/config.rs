@@ -47,6 +47,24 @@ impl BridgeConfig {
         self.data_dir.join("usage.json")
     }
 
+    /// Numeric Telegram bot ID parsed at runtime from `TELEGRAM_BOT_TOKEN` (`<bot_id>:<secret>`).
+    pub fn telegram_bot_id(&self) -> Option<&str> {
+        let prefix = self.telegram_bot_token.trim().split(':').next()?;
+        if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) {
+            Some(prefix)
+        } else {
+            None
+        }
+    }
+
+    /// Per-bot polling offset file so switching bot tokens never reuses a stale `update_id`.
+    pub fn tg_offset_file(&self) -> PathBuf {
+        match self.telegram_bot_id() {
+            Some(bot_id) => self.data_dir.join(format!("tg_offset_{bot_id}.txt")),
+            None => self.data_dir.join("tg_offset.txt"),
+        }
+    }
+
     pub fn media_dir(&self) -> PathBuf {
         self.data_dir.join("media")
     }
@@ -559,5 +577,38 @@ mod tests {
         assert!(default_cfg.mind_dir.ends_with("veron-mind"));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tg_offset_file_is_scoped_by_bot_id_and_rejects_non_numeric_prefixes() {
+        let mut cfg = BridgeConfig::load(Some(Path::new("/nonexistent/.env")));
+        cfg.data_dir = PathBuf::from("/tmp/vb-data");
+
+        cfg.telegram_bot_token = "123456789:example_secret_token".to_string();
+        assert_eq!(cfg.telegram_bot_id(), Some("123456789"));
+        assert_eq!(
+            cfg.tg_offset_file(),
+            PathBuf::from("/tmp/vb-data/tg_offset_123456789.txt")
+        );
+
+        cfg.telegram_bot_token = "987654321:another_secret".to_string();
+        assert_eq!(
+            cfg.tg_offset_file(),
+            PathBuf::from("/tmp/vb-data/tg_offset_987654321.txt")
+        );
+
+        cfg.telegram_bot_token = "../traversal:secret".to_string();
+        assert_eq!(cfg.telegram_bot_id(), None);
+        assert_eq!(
+            cfg.tg_offset_file(),
+            PathBuf::from("/tmp/vb-data/tg_offset.txt")
+        );
+
+        cfg.telegram_bot_token.clear();
+        assert_eq!(cfg.telegram_bot_id(), None);
+        assert_eq!(
+            cfg.tg_offset_file(),
+            PathBuf::from("/tmp/vb-data/tg_offset.txt")
+        );
     }
 }

@@ -473,7 +473,7 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
         }
     );
 
-    let offset_path = ctx.cfg.data_dir.join("tg_offset.txt");
+    let offset_path = ctx.cfg.tg_offset_file();
     let mut offset: i64 = std::fs::read_to_string(&offset_path)
         .ok()
         .and_then(|s| s.trim().parse::<i64>().ok())
