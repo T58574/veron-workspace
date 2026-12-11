@@ -186,6 +186,12 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     onPageChanged: handlePageChanged,
   });
 
+  useEffect(() => {
+    if (!nativeLoading) {
+      setLocalLoading(false);
+    }
+  }, [nativeLoading, activeTab.url]);
+
   const isLoading = localLoading || nativeLoading;
 
   // Ctrl+F opens the find bar inside the page. The terminal has its own

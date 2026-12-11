@@ -854,57 +854,17 @@ async fn test_lan_toggle_works_when_bound_to_lan_address() {
 }
 
 #[test]
-fn test_webrtc_shield_defaults_to_enabled() {
-    use crate::browser::{webrtc_shield_enabled, BrowserFingerprint};
+fn test_browser_url_scheme_allowlist() {
+    use crate::browser::is_allowed_browser_url;
 
-    let base = BrowserFingerprint {
-        enabled: true,
-        cpu_threads: None,
-        device_memory: None,
-        gpu_vendor: None,
-        gpu_renderer: None,
-        webrtc_shield: None,
-    };
-    assert!(webrtc_shield_enabled(&base), "shield must default to on");
-
-    let mut off = base.clone();
-    off.webrtc_shield = Some(false);
-    assert!(!webrtc_shield_enabled(&off));
-
-    let mut on = base;
-    on.webrtc_shield = Some(true);
-    assert!(webrtc_shield_enabled(&on));
-}
-
-#[test]
-fn test_native_stealth_script_respects_webrtc_shield() {
-    use crate::browser::{build_native_stealth_script, BrowserFingerprint};
-
-    let fp = BrowserFingerprint {
-        enabled: true,
-        cpu_threads: Some(8),
-        device_memory: Some(16),
-        gpu_vendor: None,
-        gpu_renderer: None,
-        webrtc_shield: Some(false),
-    };
-    let script = build_native_stealth_script(&fp);
-    assert!(
-        !script.contains("RTCPeerConnection"),
-        "shield off must not patch WebRTC"
-    );
-    assert!(
-        script.contains("hardwareConcurrency"),
-        "hardware spoofing stays on"
-    );
-
-    let mut shielded = fp;
-    shielded.webrtc_shield = Some(true);
-    let script = build_native_stealth_script(&shielded);
-    assert!(
-        script.contains("RTCPeerConnection"),
-        "shield on must patch WebRTC"
-    );
+    assert!(is_allowed_browser_url("https://example.com/path"));
+    assert!(is_allowed_browser_url("http://127.0.0.1:3000"));
+    assert!(is_allowed_browser_url("HTTPS://EXAMPLE.COM"));
+    assert!(!is_allowed_browser_url("file:///etc/passwd"));
+    assert!(!is_allowed_browser_url("javascript:alert(1)"));
+    assert!(!is_allowed_browser_url("data:text/html,<script>alert(1)</script>"));
+    assert!(!is_allowed_browser_url(""));
+    assert!(!is_allowed_browser_url("https://example.com/\nnewline"));
 }
 
 // ---------------------------------------------------------------------------

@@ -163,172 +163,15 @@ pub fn download_target(
     candidate
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BrowserFingerprint {
-    #[serde(default)]
-    pub enabled: bool,
-    pub cpu_threads: Option<u32>,
-    pub device_memory: Option<u32>,
-    pub gpu_vendor: Option<String>,
-    pub gpu_renderer: Option<String>,
-    /// Whether the WebRTC leak shield is active. `None` keeps the shield on,
-    /// which is the safe default (it blocks direct UDP traffic that would
-    /// otherwise reveal the real IP).
-    #[serde(default)]
-    pub webrtc_shield: Option<bool>,
-}
-
-/// WebRTC leak shield state for a fingerprint. Defaults to enabled.
-pub fn webrtc_shield_enabled(fp: &BrowserFingerprint) -> bool {
-    fp.webrtc_shield.unwrap_or(true)
-}
-
-/// JS that blocks WebRTC in the page, so the browser cannot open a direct
-/// UDP path that would leak the real IP address.
-pub fn build_webrtc_shield_script() -> String {
-    build_native_script(None, true)
-}
-
-/// Shared preamble: keeps a registry of the functions we replace so that
-/// `Function.prototype.toString` still reports them as native code.
-const NATIVE_SCRIPT_PRELUDE: &str = r#"
-    var patchedFns = typeof WeakSet === 'function' ? new WeakSet() : null;
-    try {
-        var origToString = Function.prototype.toString;
-        var customToString = function toString() {
-            if (patchedFns && patchedFns.has(this)) {
-                var fnName = this.name || '';
-                return 'function ' + fnName + '() { [native code] }';
-            }
-            return origToString.apply(this, arguments);
-        };
-        if (patchedFns) patchedFns.add(customToString);
-        Function.prototype.toString = customToString;
-    } catch(e) {}
-
-    function defineNativeGetter(proto, prop, getterFn, name) {
-        if (!proto) return;
-        try {
-            if (name && Object.defineProperty) {
-                try { Object.defineProperty(getterFn, 'name', { value: name, configurable: true }); } catch(e) {}
-            }
-            if (patchedFns) patchedFns.add(getterFn);
-            Object.defineProperty(proto, prop, {
-                get: getterFn,
-                set: undefined,
-                enumerable: true,
-                configurable: true
-            });
-        } catch(e) {}
+/// Returns true only for HTTP(S) URLs so child WebView navigation cannot open
+/// `file://`, `javascript:`, or OS-handler URIs.
+pub fn is_allowed_browser_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return false;
     }
-"#;
-
-/// WebRTC leak shield. Replaces RTCPeerConnection with a stub that rejects
-/// every offer, so no direct UDP path to the real IP can be established.
-const WEBRTC_SHIELD_BODY: &str = r#"
-    try {
-        var makeNative = function(fn, name) {
-            if (name && Object.defineProperty) {
-                try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch(e) {}
-            }
-            if (patchedFns) patchedFns.add(fn);
-            return fn;
-        };
-        var rejectRtc = makeNative(function () {
-            var err = new Error('WebRTC is disabled for privacy');
-            err.name = 'NotAllowedError';
-            return Promise.reject(err);
-        }, 'createOffer');
-        if (window.RTCPeerConnection) {
-            var fakeRtc = makeNative(function () { throw new Error('WebRTC disabled'); }, 'RTCPeerConnection');
-            fakeRtc.prototype.createOffer = rejectRtc;
-            fakeRtc.prototype.setLocalDescription = rejectRtc;
-            fakeRtc.prototype.createDataChannel = rejectRtc;
-            window.RTCPeerConnection = fakeRtc;
-        }
-        if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = window.RTCPeerConnection;
-        if (window.mozRTCPeerConnection) window.mozRTCPeerConnection = window.RTCPeerConnection;
-    } catch(e) {}
-"#;
-
-pub fn build_native_stealth_script(fp: &BrowserFingerprint) -> String {
-    build_native_script(Some(fp), webrtc_shield_enabled(fp))
-}
-
-/// Assembles the initialization script injected into the native child webview.
-/// Both sections share one `patchedFns` registry, so the replaced functions
-/// stay indistinguishable from native ones.
-fn build_native_script(fp: Option<&BrowserFingerprint>, webrtc_shield: bool) -> String {
-    let mut script = String::from("(function() {\n");
-    script.push_str(NATIVE_SCRIPT_PRELUDE);
-
-    if let Some(fp) = fp {
-        script.push_str(&build_hardware_spoof_body(fp));
-    }
-    if webrtc_shield {
-        script.push_str(WEBRTC_SHIELD_BODY);
-    }
-
-    script.push_str("})();");
-    script
-}
-
-fn build_hardware_spoof_body(fp: &BrowserFingerprint) -> String {
-    let cpu_threads = fp.cpu_threads.unwrap_or(12);
-    let dev_mem = fp.device_memory.unwrap_or(16);
-    let gpu_vendor = fp.gpu_vendor.as_deref().unwrap_or("Google Inc. (NVIDIA)");
-    let gpu_renderer = fp
-        .gpu_renderer
-        .as_deref()
-        .unwrap_or("ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)");
-
-    format!(
-        r#"
-    var navProto = window.Navigator ? Navigator.prototype : navigator;
-
-    // Hardware Concurrency & Memory
-    defineNativeGetter(navProto, 'hardwareConcurrency', function hardwareConcurrency() {{ return {}; }}, 'get hardwareConcurrency');
-    defineNativeGetter(navProto, 'deviceMemory', function deviceMemory() {{ return {}; }}, 'get deviceMemory');
-    defineNativeGetter(navProto, 'platform', function platform() {{ return 'Win32'; }}, 'get platform');
-
-    // Navigator userAgentData
-    if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {{
-        try {{
-            var origHints = navigator.userAgentData.getHighEntropyValues.bind(navigator.userAgentData);
-            var hintsHook = function getHighEntropyValues(hints) {{
-                return origHints(hints).then(function(res) {{
-                    var out = Object.assign({{}}, res);
-                    if (hints.indexOf('architecture') !== -1) out.architecture = 'x86';
-                    if (hints.indexOf('bitness') !== -1) out.bitness = '64';
-                    return out;
-                }});
-            }};
-            if (patchedFns) patchedFns.add(hintsHook);
-            try {{ Object.defineProperty(hintsHook, 'name', {{ value: 'getHighEntropyValues', configurable: true }}); }} catch(e) {{}}
-            navigator.userAgentData.getHighEntropyValues = hintsHook;
-        }} catch(e) {{}}
-    }}
-
-    // WebGL Unmasked Vendor & Renderer
-    var targetVendor = "{}";
-    var targetRenderer = "{}";
-    function maskWebGL(proto) {{
-        if (!proto || !proto.getParameter) return;
-        var origGetParam = proto.getParameter;
-        var getParamHook = function getParameter(param) {{
-            if (param === 37445) return targetVendor;
-            if (param === 37446) return targetRenderer;
-            return origGetParam.apply(this, arguments);
-        }};
-        if (patchedFns) patchedFns.add(getParamHook);
-        try {{ Object.defineProperty(getParamHook, 'name', {{ value: 'getParameter', configurable: true }}); }} catch(e) {{}}
-        proto.getParameter = getParamHook;
-    }}
-    if (window.WebGLRenderingContext) maskWebGL(WebGLRenderingContext.prototype);
-    if (window.WebGL2RenderingContext) maskWebGL(WebGL2RenderingContext.prototype);
-"#,
-        cpu_threads, dev_mem, gpu_vendor, gpu_renderer
-    )
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -346,7 +189,6 @@ pub enum BrowserEvent {
         bounds: RectDto,
         server_id: Option<String>,
         proxy_port: Option<u16>,
-        fingerprint: Option<BrowserFingerprint>,
     },
     Hide,
     SetBounds {
@@ -356,7 +198,6 @@ pub enum BrowserEvent {
         url: String,
         server_id: Option<String>,
         proxy_port: Option<u16>,
-        fingerprint: Option<BrowserFingerprint>,
     },
     Action {
         action: BrowserAction,

@@ -2,10 +2,9 @@ import React, { useState } from 'react';
 import { Compass, Check } from 'lucide-react';
 import { SettingToggle } from '../ui/SettingToggle';
 import { SettingSelectRow } from '../ui/SettingSelectRow';
-import { BrowserHistoryModal } from './BrowserHistoryModal';
-import { BrowserAntiDetectCard } from './BrowserAntiDetectCard';
 import { useI18n } from '../../../i18n';
 import { useBrowserPreferences } from '../../../hooks/useBrowserPreferences';
+import { sendNativeBrowserAction } from '../../../services/api';
 import {
   BrowserPreferences,
   removePreference,
@@ -32,22 +31,23 @@ export const BrowserSection: React.FC<BrowserSectionProps> = ({ onToast }) => {
 
   const [isClearing, setIsClearing] = useState(false);
   const [clearedSuccess, setClearedSuccess] = useState(false);
-  const [showHistoryModal, setShowHistoryModal] = useState(false);
 
   const handleToggleManage = (val: boolean) => {
     updatePreferences({ manageEnabled: val });
     onToast?.(val ? t.toasts.browserManageEnabled : t.toasts.browserManageDisabled);
   };
 
-  const handleClearBrowserData = () => {
+  const handleClearBrowserData = async () => {
     setIsClearing(true);
-    setTimeout(() => {
+    try {
+      await sendNativeBrowserAction('clear_data').catch(() => {});
       removePreference(PREFERENCE_KEYS.browserUrl);
-      setIsClearing(false);
       setClearedSuccess(true);
       onToast?.(t.settings.browser.browserDataCleared);
       setTimeout(() => setClearedSuccess(false), 2500);
-    }, 400);
+    } finally {
+      setIsClearing(false);
+    }
   };
 
   return (
@@ -162,27 +162,6 @@ export const BrowserSection: React.FC<BrowserSectionProps> = ({ onToast }) => {
             </div>
           </div>
 
-          {/* Browsing History */}
-          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="min-w-0 pr-2">
-              <div className="text-sm font-medium text-veron-text">
-                {t.settings.browser.historyTitle}
-              </div>
-              <div className="text-xs text-veron-muted mt-0.5 leading-relaxed">
-                {t.settings.browser.historyDesc}
-              </div>
-            </div>
-            <div className="shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowHistoryModal(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-veron-control hover:bg-veron-controlHover active:bg-veron-controlHover border border-veron-border text-xs font-medium text-veron-text hover:text-veron-text transition-all press-scale"
-              >
-                {t.settings.browser.manageButton}
-              </button>
-            </div>
-          </div>
-
           <SettingSelectRow
             label={t.settings.browser.annotationScreenshotsTitle}
             description={t.settings.browser.annotationScreenshotsDesc}
@@ -214,19 +193,6 @@ export const BrowserSection: React.FC<BrowserSectionProps> = ({ onToast }) => {
           />
         </div>
       </div>
-
-      <BrowserAntiDetectCard onToast={onToast} />
-
-      <BrowserHistoryModal
-        isOpen={showHistoryModal}
-        onClose={() => setShowHistoryModal(false)}
-        title={t.settings.browser.historyTitle}
-        onClear={() => {
-          removePreference(PREFERENCE_KEYS.browserUrl);
-          setShowHistoryModal(false);
-          onToast?.(t.toasts.browserHistoryCleared);
-        }}
-      />
     </div>
   );
 };

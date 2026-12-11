@@ -29,7 +29,6 @@ export const PREFERENCE_KEYS = {
   browserUrl: 'veron_browser_url',
   browserServerId: 'veron_browser_server_id',
   browserOpen: 'veron_browser_open',
-  browserFingerprint: 'veron_browser_fingerprint',
   soundEnabled: 'veron_sound_enabled',
   soundVolume: 'veron_sound_volume',
   browserManageEnabled: 'veron_browser_manage_enabled',

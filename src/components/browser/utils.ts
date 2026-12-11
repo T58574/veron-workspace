@@ -32,21 +32,25 @@ export function getDomainFromUrl(raw: string): string {
   }
 }
 
-export function getFaviconUrl(rawUrl: string): string {
-  const domain = getDomainFromUrl(rawUrl);
-  if (!domain) return '';
-  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`;
+export function getFaviconUrl(_rawUrl: string): string {
+  // Never send browsed domains (including localhost and tunneled hosts) to
+  // external favicon services such as Google.
+  return '';
 }
 
 export function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed)) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  // Block non-HTTP(S) schemes (file://, javascript:, data:, smb://, etc.)
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed) && !/^(localhost|127\.0\.0\.1|\d{1,3}(?:\.\d{1,3}){3}):\d+/i.test(trimmed)) {
+    return '';
+  }
   if (/^(localhost|127\.0\.0\.1|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(:[0-9]+)?(\/.*)?$/i.test(trimmed)) {
     return `http://${trimmed}`;
   }
   if (!trimmed.includes('.') || trimmed.includes(' ')) {
-    return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+    return `https://duckduckgo.com/?q=${encodeURIComponent(trimmed)}`;
   }
   return `https://${trimmed}`;
 }

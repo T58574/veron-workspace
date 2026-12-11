@@ -504,10 +504,6 @@ pub fn create_router(state: AppState) -> Router {
             post(handlers::browser::open_browser_handler),
         )
         .route("/api/browser/proxy", any(disabled_browser_proxy_handler))
-        .route(
-            "/api/browser/test",
-            get(handlers::browser::browser_test_page_handler),
-        )
         // WebSocket terminal multiplexer route
         .route(
             "/ws/terminal/{id}",

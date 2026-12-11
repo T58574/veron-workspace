@@ -55,21 +55,11 @@ export async function openNativeBrowser(
   });
 }
 
-export interface NativeBrowserFingerprintPayload {
-  enabled: boolean;
-  cpu_threads?: number;
-  device_memory?: number;
-  gpu_vendor?: string;
-  gpu_renderer?: string;
-  webrtc_shield?: boolean;
-}
-
 export async function showNativeBrowser(params: {
   url: string;
   bounds: NativeBrowserBounds;
   serverId?: string | null;
   proxyPort?: number | null;
-  fingerprint?: NativeBrowserFingerprintPayload;
 }): Promise<{ success: boolean }> {
   return apiJson('/api/browser/native/show', {
     method: 'POST',
@@ -78,7 +68,6 @@ export async function showNativeBrowser(params: {
       server_id: params.serverId || null,
       proxy_port: params.proxyPort || null,
       bounds: params.bounds,
-      fingerprint: params.fingerprint || null,
     },
     errorMessage: 'Failed to show native browser',
   });
@@ -103,8 +92,7 @@ export async function updateNativeBrowserBounds(
 
 export async function navigateNativeBrowser(
   url: string,
-  route?: BrowserRouteRequest,
-  fingerprint?: NativeBrowserFingerprintPayload
+  route?: BrowserRouteRequest
 ): Promise<{ success: boolean }> {
   return apiJson('/api/browser/native/navigate', {
     method: 'POST',
@@ -112,7 +100,6 @@ export async function navigateNativeBrowser(
       url,
       server_id: route?.serverId || null,
       proxy_port: route?.proxyPort || null,
-      fingerprint: fingerprint || null,
     },
     errorMessage: 'Failed to navigate native browser',
   });

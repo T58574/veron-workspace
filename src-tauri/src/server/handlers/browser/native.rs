@@ -13,7 +13,6 @@ pub struct ShowNativeBrowserPayload {
     #[serde(default)]
     pub proxy_port: Option<u16>,
     pub bounds: crate::browser::RectDto,
-    pub fingerprint: Option<crate::browser::BrowserFingerprint>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,7 +26,6 @@ pub struct NavigateNativeBrowserPayload {
     pub server_id: Option<String>,
     #[serde(default)]
     pub proxy_port: Option<u16>,
-    pub fingerprint: Option<crate::browser::BrowserFingerprint>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +77,12 @@ pub async fn show_native_browser_handler(
         ));
     };
 
+    if !crate::browser::is_allowed_browser_url(&payload.url) {
+        return Err(VeronError::bad_request(
+            "Only http:// and https:// URLs are allowed in the embedded browser",
+        ));
+    }
+
     let proxy_port =
         resolve_proxy_port(&state, payload.server_id.as_deref(), payload.proxy_port).await?;
 
@@ -87,7 +91,6 @@ pub async fn show_native_browser_handler(
         bounds: payload.bounds,
         server_id: payload.server_id,
         proxy_port,
-        fingerprint: payload.fingerprint,
     });
 
     Ok(Json(serde_json::json!({ "success": true })))
@@ -122,6 +125,12 @@ pub async fn navigate_native_browser_handler(
         ));
     };
 
+    if !crate::browser::is_allowed_browser_url(&payload.url) {
+        return Err(VeronError::bad_request(
+            "Only http:// and https:// URLs are allowed in the embedded browser",
+        ));
+    }
+
     let proxy_port =
         resolve_proxy_port(&state, payload.server_id.as_deref(), payload.proxy_port).await?;
 
@@ -129,7 +138,6 @@ pub async fn navigate_native_browser_handler(
         url: payload.url,
         server_id: payload.server_id,
         proxy_port,
-        fingerprint: payload.fingerprint,
     });
 
     Ok(Json(serde_json::json!({ "success": true })))

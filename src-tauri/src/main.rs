@@ -549,7 +549,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         webview: wry::WebView,
         server_id: Option<String>,
         proxy_port: Option<u16>,
-        fingerprint: Option<browser::BrowserFingerprint>,
     }
 
     let mut child_session: Option<ChildBrowserSession> = None;
@@ -569,15 +568,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     bounds,
                     server_id,
                     proxy_port,
-                    fingerprint,
                 } => {
                     let rect: wry::Rect = bounds.into();
                     let needs_recreate = match &child_session {
-                        Some(s) => {
-                            s.server_id != server_id
-                                || s.proxy_port != proxy_port
-                                || s.fingerprint != fingerprint
-                        }
+                        Some(s) => s.server_id != server_id || s.proxy_port != proxy_port,
                         None => true,
                     };
 
@@ -615,17 +609,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let mut init_script = String::from(browser_bridge::BRIDGE_SCRIPT);
                         init_script.push('\n');
                         init_script.push_str(hide_scrollbars_script);
-                        if let Some(ref fp) = fingerprint {
-                            if fp.enabled {
-                                init_script.push('\n');
-                                init_script.push_str(&crate::browser::build_native_stealth_script(fp));
-                            } else if crate::browser::webrtc_shield_enabled(fp) {
-                                // Hardware spoofing is off, but the WebRTC leak
-                                // shield must still be applied.
-                                init_script.push('\n');
-                                init_script.push_str(&crate::browser::build_webrtc_shield_script());
-                            }
-                        }
 
                         let mut builder = wry::WebViewBuilder::new_with_web_context(&mut web_context)
                             .with_bounds(rect)
@@ -696,7 +679,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     webview: wv,
                                     server_id,
                                     proxy_port,
-                                    fingerprint,
                                 });
                             }
                             Err(err) => {
@@ -706,7 +688,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else if let Some(ref mut session) = child_session {
                         let _ = session.webview.set_bounds(rect);
                         let _ = session.webview.set_visible(true);
-                        let _ = session.webview.load_url(&url);
+                        let already_loaded = browser_state_for_events.read().current_url == url;
+                        if !already_loaded {
+                            let _ = session.webview.load_url(&url);
+                        }
                         let can_back = session.webview.can_go_back().unwrap_or(false);
                         let can_fwd = session.webview.can_go_forward().unwrap_or(false);
                         let mut lock = browser_state_for_events.write();
@@ -732,22 +717,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     url,
                     server_id,
                     proxy_port,
-                    fingerprint,
                 } => {
                     let needs_recreate = match &child_session {
-                        Some(s) => {
-                            s.server_id != server_id
-                                || s.proxy_port != proxy_port
-                                || s.fingerprint != fingerprint
-                        }
+                        Some(s) => s.server_id != server_id || s.proxy_port != proxy_port,
                         None => true,
                     };
                     if needs_recreate {
+                        let scale = window.scale_factor();
                         let bounds = match &child_session {
                             Some(s) => {
                                 if let Ok(b) = s.webview.bounds() {
-                                    let pos = b.position.to_logical::<f64>(1.0);
-                                    let sz = b.size.to_logical::<f64>(1.0);
+                                    let pos = b.position.to_logical::<f64>(scale);
+                                    let sz = b.size.to_logical::<f64>(scale);
                                     RectDto {
                                         x: pos.x,
                                         y: pos.y,
@@ -776,7 +757,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 bounds,
                                 server_id,
                                 proxy_port,
-                                fingerprint,
                             });
                         }
                     } else if let Some(ref mut session) = child_session {

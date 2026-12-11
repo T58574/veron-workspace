@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { BrowserTab } from './types';
 import { calculateBounds, getDomainFromUrl } from './utils';
-import { getSavedFingerprintConfig } from './hardwarePool';
 import {
   showNativeBrowser,
   hideNativeBrowser,
@@ -83,14 +82,6 @@ export function useNativeBrowserSync({
     }
   }, []);
 
-  const [fpVersion, setFpVersion] = useState(0);
-
-  useEffect(() => {
-    const handleFpChange = () => setFpVersion((v) => v + 1);
-    window.addEventListener('veron-fingerprint-changed', handleFpChange);
-    return () => window.removeEventListener('veron-fingerprint-changed', handleFpChange);
-  }, []);
-
   // Manage native child WebView bounds and visibility
   useEffect(() => {
     const el = containerRef.current;
@@ -102,24 +93,11 @@ export function useNativeBrowserSync({
     const bounds = calculateBounds(el);
     lastBoundsRef.current = bounds;
 
-    const fpCfg = getSavedFingerprintConfig();
-    const fingerprint = fpCfg.enabled
-      ? {
-          enabled: true,
-          cpu_threads: fpCfg.threads,
-          device_memory: fpCfg.ram,
-          gpu_vendor: fpCfg.gpuVendor,
-          gpu_renderer: fpCfg.gpuRenderer,
-          webrtc_shield: fpCfg.webrtcShield,
-        }
-      : undefined;
-
     showNativeBrowser({
       url: activeTab.url,
       serverId: route.serverId,
       proxyPort: route.proxyPort,
       bounds,
-      fingerprint,
     }).catch(() => {});
 
     const observer = new ResizeObserver(() => {
@@ -142,7 +120,7 @@ export function useNativeBrowserSync({
       if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
       hideNativeBrowser().catch(() => {});
     };
-  }, [activeTab.url, route.serverId, route.proxyPort, isHidden, dispatchBounds, fpVersion]);
+  }, [activeTab.url, route.serverId, route.proxyPort, isHidden, dispatchBounds]);
 
   // Immediate bounds update when menu opens/closes (Win32 Airspace fix) or fullscreen toggles
   useEffect(() => {
