@@ -1,6 +1,7 @@
 # Dependencies & Build artifacts
 node_modules/
 dist/
+dist-installer/
 dist-releases/
 *.zip
 dist-ssr/

@@ -77,6 +77,10 @@ No cloud account, no telemetry, no external backend required.
 
 ## Quick Start (Windows)
 
+### Download Installer (Recommended)
+
+Download **`Veron-<version>-x64-setup.exe`** (or the portable `.zip`) from [GitHub Releases](https://github.com/T58574/veron-agent-workspace/releases/latest) and run the installer. It installs per-user under `%LOCALAPPDATA%\Veron` (no admin rights required) with Start Menu / Desktop shortcuts and a standard Windows Uninstaller.
+
 ### Prerequisites
 
 | Tool | Requirement |
