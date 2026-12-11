@@ -34,6 +34,7 @@ SetCompressor /SOLID lzma
 ; Installer pages
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -81,6 +82,16 @@ Section "Veron Desktop (required)" SecMain
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
 SectionEnd
 
+Section "Start Veron minimized on Windows login" SecAutostart
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$SMSTARTUP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "--minimized" "$INSTDIR\icon.ico" 0
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Install Veron Desktop, Start Menu & Desktop shortcuts, and Uninstaller."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "Launch Veron minimized in the system tray at login so background reverse SSH tunnels stay online."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
 Section "Uninstall"
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
 
@@ -90,6 +101,7 @@ Section "Uninstall"
   RMDir "$INSTDIR"
 
   Delete "$DESKTOP\${APP_NAME}.lnk"
+  Delete "$SMSTARTUP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"

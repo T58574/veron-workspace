@@ -1,4 +1,4 @@
-name: Build Windows Installer
+name: Build Windows Installer & Linux Bridge
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: false
         default: ""
       publish_release:
-        description: "Create or update a GitHub Release with the built installer"
+        description: "Create or update a GitHub Release with the built artifacts"
         type: boolean
         default: true
   push:
@@ -22,52 +22,56 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      publish: ${{ steps.resolve.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve version and release flag
+        id: resolve
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            PUBLISH="true"
+          else
+            INPUT_VER="$(printf '%s' "${{ inputs.version }}" | tr -d '[:space:]')"
+            INPUT_VER="${INPUT_VER#v}"
+            if [ -n "$INPUT_VER" ]; then
+              VERSION="$INPUT_VER"
+            else
+              VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n1)"
+            fi
+            PUBLISH="${{ inputs.publish_release }}"
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "Failed to resolve version" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+
   windows-installer:
+    needs: [meta]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Resolve version and release flag
-        id: meta
-        shell: pwsh
-        run: |
-          $inputVersion = "${{ inputs.version }}".Trim().TrimStart("v")
-          if ("${{ github.event_name }}" -eq "push") {
-            $version = "${{ github.ref_name }}".TrimStart("v")
-            $publish = "true"
-          } else {
-            if ($inputVersion) {
-              $version = $inputVersion
-            } else {
-              $cargo = Get-Content "src-tauri/Cargo.toml" -Raw
-              if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') {
-                $version = $Matches[1]
-              } else {
-                throw "Failed to detect version from src-tauri/Cargo.toml"
-              }
-            }
-            $publish = "${{ inputs.publish_release }}"
-          }
-          echo "version=$version" >> $env:GITHUB_OUTPUT
-          echo "tag=v$version" >> $env:GITHUB_OUTPUT
-          echo "publish=$publish" >> $env:GITHUB_OUTPUT
-
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
       - run: npm ci
       - run: npm run build
-
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-
       - name: Build Veron Desktop release binary
         run: cargo build --manifest-path src-tauri/Cargo.toml --release
-
       - name: Build Windows NSIS Setup Installer and Portable ZIP
         shell: pwsh
         run: |
@@ -78,24 +82,57 @@ jobs:
             $env:PATH += ";C:\Program Files (x86)\NSIS"
           }
           New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
-          $ver = "${{ steps.meta.outputs.version }}"
+          $ver = "${{ needs.meta.outputs.version }}"
           makensis "/DVERSION=$ver" packaging/windows/veron.nsi
           Compress-Archive -Path "src-tauri/target/release/veron.exe" -DestinationPath "dist-installer/Veron-$ver-x64-portable.zip" -Force
-          Get-ChildItem dist-installer -File | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Path "dist-installer/SHA256SUMS.txt" -Encoding ascii
-
       - uses: actions/upload-artifact@v4
         with:
-          name: veron-windows-${{ steps.meta.outputs.version }}
+          name: windows-dist
           path: dist-installer/*
 
+  linux-bridge:
+    needs: [meta]
+    # ubuntu-22.04 (glibc 2.35) ensures compatibility with Debian 12+ and Ubuntu 22.04+
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: veron-bridge
+      - name: Build veron-bridge & veron-mind
+        run: cargo build --manifest-path veron-bridge/Cargo.toml --release
+      - name: Package Linux bridge archive
+        run: |
+          mkdir -p dist-bridge
+          cp veron-bridge/target/release/veron-bridge dist-bridge/
+          cp veron-bridge/target/release/veron-mind dist-bridge/
+          tar -C dist-bridge -czf veron-bridge-x86_64-unknown-linux-gnu.tar.gz veron-bridge veron-mind
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-bridge-dist
+          path: veron-bridge-x86_64-unknown-linux-gnu.tar.gz
+
+  publish:
+    needs: [meta, windows-installer, linux-bridge]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: artifacts
+        run: sha256sum * > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veron-release-${{ needs.meta.outputs.version }}
+          path: artifacts/*
       - name: Publish GitHub Release
-        if: steps.meta.outputs.publish == 'true'
+        if: needs.meta.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Veron ${{ steps.meta.outputs.tag }}
-          files: dist-installer/*
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: Veron ${{ needs.meta.outputs.tag }}
+          files: artifacts/*
           generate_release_notes: true
