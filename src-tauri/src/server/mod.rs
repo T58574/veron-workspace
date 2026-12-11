@@ -552,19 +552,25 @@ pub async fn static_file_handler(
         return (StatusCode::FORBIDDEN, "Access denied").into_response();
     }
 
-    // 1. Try disk if dist/ exists (strictly confined within dist/ directory)
-    let disk_roots = [
-        std::path::PathBuf::from("./dist"),
-        std::path::PathBuf::from("../dist"),
-    ];
-    for root in &disk_roots {
-        if let Ok(canon_root) = root.canonicalize() {
-            let target = canon_root.join(rel_path);
-            if let Ok(canon_target) = target.canonicalize() {
-                if canon_target.starts_with(&canon_root) && canon_target.is_file() {
-                    if let Ok(data) = std::fs::read(&canon_target) {
-                        let mime = mime_guess::from_path(rel_path).first_or_octet_stream();
-                        return ([(header::CONTENT_TYPE, mime.as_ref())], data).into_response();
+    // 1. Only allow disk dist/ overrides in debug builds or explicit dev opt-in.
+    //    In release builds, serving ./dist from an arbitrary CWD would expose
+    //    window.__VERON_TOKEN__ to untrusted files in that directory.
+    let allow_disk_dist = cfg!(debug_assertions)
+        || std::env::var("VERON_DEV_DIST").ok().as_deref() == Some("1");
+    if allow_disk_dist {
+        let disk_roots = [
+            std::path::PathBuf::from("./dist"),
+            std::path::PathBuf::from("../dist"),
+        ];
+        for root in &disk_roots {
+            if let Ok(canon_root) = root.canonicalize() {
+                let target = canon_root.join(rel_path);
+                if let Ok(canon_target) = target.canonicalize() {
+                    if canon_target.starts_with(&canon_root) && canon_target.is_file() {
+                        if let Ok(data) = std::fs::read(&canon_target) {
+                            let mime = mime_guess::from_path(rel_path).first_or_octet_stream();
+                            return ([(header::CONTENT_TYPE, mime.as_ref())], data).into_response();
+                        }
                     }
                 }
             }

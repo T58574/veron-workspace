@@ -35,6 +35,19 @@ pub async fn create_workspace(
         return Err(VeronError::bad_request("Workspace name cannot be empty"));
     }
 
+    if let Some(ref raw_path) = payload.path {
+        let trimmed = raw_path.trim();
+        if !trimmed.is_empty()
+            && (crate::fs_policy::is_filesystem_root(trimmed)
+                || crate::fs_policy::is_protected_path(trimmed, crate::fs_policy::FsScope::Local))
+        {
+            return Err(VeronError::new(
+                StatusCode::FORBIDDEN,
+                "Workspace path cannot be a filesystem root or protected system directory",
+            ));
+        }
+    }
+
     let ws = state.manager.add_workspace(
         name.to_string(),
         payload.path,

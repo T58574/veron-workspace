@@ -191,17 +191,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let veron_dir = curr.join(".veron");
             let _ = std::fs::create_dir_all(&veron_dir);
             let token_path = veron_dir.join("session.token");
-            let _ = std::fs::write(&token_path, &auth_token);
-            // The session token grants full terminal + filesystem access to
-            // this machine. Other local accounts must never be able to read
-            // it, so lock the directory and the file down to the owner.
+            // Create the token file with owner-only permissions atomically on
+            // Unix so no local account can read it during a write-then-chmod window.
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
+                use std::io::Write;
+                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
                 let _ =
                     std::fs::set_permissions(&veron_dir, std::fs::Permissions::from_mode(0o700));
-                let _ =
-                    std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600));
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&token_path)
+                {
+                    let _ = f.write_all(auth_token.as_bytes());
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = std::fs::write(&token_path, &auth_token);
             }
         }
     }
@@ -239,6 +249,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let browser_state = Arc::new(parking_lot::RwLock::new(BrowserState::default()));
     let browser_state_for_server = browser_state.clone();
     let browser_proxy_for_server = browser_proxy.clone();
+
+    let (bind_tx, bind_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
 
     // Start background Tokio runtime for ConPTY engine and Axum server
     std::thread::spawn(move || {
@@ -315,6 +327,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let addr = SocketAddr::new(host, port);
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
+                    let _ = bind_tx.send(Ok(()));
                     // Start automatic background reverse SSH tunnels once the local API is bound.
                     tunnel_for_server.start(
                         session_manager_for_server,
@@ -331,7 +344,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Err(err) => {
-                    eprintln!("ERROR: Failed to bind to {}: {}", addr, err);
+                    let msg = format!("Failed to bind to {}: {}", addr, err);
+                    eprintln!("ERROR: {}", msg);
+                    let _ = bind_tx.send(Err(msg));
                 }
             }
         });
@@ -366,7 +381,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("║  Terminal Engine: {:<39} ║", pty_engine);
     println!("╚═══════════════════════════════════════════════════════════╝\n");
 
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    // Wait for the HTTP listener to bind before launching the GUI so we never
+    // attach a WebView (and inject window.__VERON_TOKEN__) into a foreign
+    // process that already owns the port.
+    match bind_rx.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(Ok(())) => {}
+        Ok(Err(msg)) => {
+            tunnel_supervisor.shutdown();
+            session_manager.close_all();
+            return Err(msg.into());
+        }
+        Err(_) => {
+            tunnel_supervisor.shutdown();
+            session_manager.close_all();
+            return Err(format!("Timed out waiting for Veron HTTP server on port {}", port).into());
+        }
+    }
 
     if server_only {
         println!("Running in server-only / headless mode. Press Ctrl+C to exit.");
@@ -483,12 +513,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app_url = format!("http://localhost:{}", port);
     let mut webview_builder = WebViewBuilder::new().with_url(&app_url);
     if !auth_token.is_empty() {
-        // Serialise the token as a JSON string literal so a quote, a backslash
-        // or a newline in a user-supplied token cannot break out of the
-        // JavaScript string and inject code into the WebView.
+        // Serialise the token as a JSON string literal and strictly scope
+        // injection to our own local Veron origin so external navigation can
+        // never read window.__VERON_TOKEN__.
         let token_literal =
             serde_json::to_string(&auth_token).unwrap_or_else(|_| "\"\"".to_string());
-        let init_script = format!("window.__VERON_TOKEN__ = {};", token_literal);
+        let init_script = format!(
+            "(function(){{if(window.location.origin==='http://localhost:{port}'||window.location.origin==='http://127.0.0.1:{port}'){{window.__VERON_TOKEN__={tok};}}}})();",
+            port = port,
+            tok = token_literal
+        );
         webview_builder = webview_builder.with_initialization_script(&init_script);
     }
     let ipc_proxy = browser_proxy.clone();

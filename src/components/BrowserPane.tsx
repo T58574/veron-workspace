@@ -117,12 +117,20 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
    * The clipboard is only touched when the user asks for it: an automatic
    * annotation must not overwrite what the user copied.
    */
+  const sanitizeForTerminal = (raw: string): string =>
+    // Strip ASCII/C1 control chars (including \r, \n, ESC) so an untrusted
+    // webpage title or URL can never inject terminal commands or escape codes.
+    raw.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const shellSingleQuote = (raw: string): string => `'${raw.replace(/'/g, "'\\''")}'`;
+
   const attachPageToAgent = async (pageUrl: string, copyToClipboard: boolean) => {
-    const title = activeTab.title || getDomainFromUrl(pageUrl);
-    const annotationText = `[${interpolate(t.browser.annotationPrompt, { title, url: pageUrl })}] `;
+    const title = sanitizeForTerminal(activeTab.title || getDomainFromUrl(pageUrl));
+    const safeUrl = sanitizeForTerminal(pageUrl);
+    const annotationText = `[${interpolate(t.browser.annotationPrompt, { title, url: safeUrl })}] `;
     try {
       if (copyToClipboard) {
-        await copyToGlobalClipboard(pageUrl);
+        await copyToGlobalClipboard(safeUrl);
       }
       if (activeSessionId) {
         await sendSessionInput(activeSessionId, annotationText);
@@ -245,10 +253,12 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const handleAgentShare = async () => {
     const target = activeTab.url || inputUrl;
     if (!target) return;
-    const title = activeTab.title || getDomainFromUrl(target);
-    const prompt = `agy "${interpolate(t.browser.agentPrompt, { title, url: target })}"\n`;
+    const title = sanitizeForTerminal(activeTab.title || getDomainFromUrl(target));
+    const safeUrl = sanitizeForTerminal(target);
+    const promptBody = sanitizeForTerminal(interpolate(t.browser.agentPrompt, { title, url: safeUrl }));
+    const prompt = `agy ${shellSingleQuote(promptBody)}\n`;
     try {
-      await copyToGlobalClipboard(target);
+      await copyToGlobalClipboard(safeUrl);
       if (activeSessionId) {
         await sendSessionInput(activeSessionId, prompt);
         onToast?.(t.browser.taskSentToAgent);

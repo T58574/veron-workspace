@@ -29,16 +29,22 @@ export function getAuthToken(): string {
       return window.__VERON_TOKEN__;
     }
     try {
-      const stored = sessionStorage.getItem('veron_auth_token');
-      if (stored) return stored;
+      // Always prefer a fresh ?token= in the URL over a stale sessionStorage
+      // value so returning tabs recover after a Veron restart and the secret
+      // query parameter is stripped from the address bar immediately.
       const urlParams = new URLSearchParams(window.location.search);
       const tokenFromUrl = urlParams.get('token');
       if (tokenFromUrl) {
         sessionStorage.setItem('veron_auth_token', tokenFromUrl);
-        const cleanUrl = window.location.pathname + window.location.hash;
+        urlParams.delete('token');
+        const remainingQuery = urlParams.toString();
+        const cleanUrl =
+          window.location.pathname + (remainingQuery ? `?${remainingQuery}` : '') + window.location.hash;
         window.history.replaceState({}, document.title, cleanUrl);
         return tokenFromUrl;
       }
+      const stored = sessionStorage.getItem('veron_auth_token');
+      if (stored) return stored;
     } catch {
       // Ignore storage errors in restricted contexts
     }

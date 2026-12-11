@@ -76,6 +76,46 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
+/// Resolve existing path or nearest existing ancestor via `canonicalize()` so
+/// symlinks, `..`, and Windows `\\?\` prefixes cannot bypass protection checks.
+fn canonicalize_for_policy(path: &StdPath) -> Result<PathBuf, VeronError> {
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(VeronError::new(
+            StatusCode::FORBIDDEN,
+            "Parent directory traversal ('..') is not allowed in local config paths",
+        ));
+    }
+
+    if path.exists() {
+        return path
+            .canonicalize()
+            .map_err(|e| VeronError::internal(format!("Failed to resolve path: {}", e)));
+    }
+
+    // Walk up to the nearest existing ancestor, canonicalize it, then re-append tail.
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path.to_path_buf();
+    while !cur.exists() {
+        let Some(name) = cur.file_name() else {
+            return Err(VeronError::bad_request("Cannot resolve parent directory for config path"));
+        };
+        tail.push(name.to_os_string());
+        if !cur.pop() {
+            return Err(VeronError::bad_request("Cannot resolve parent directory for config path"));
+        }
+    }
+    let mut resolved = cur
+        .canonicalize()
+        .map_err(|e| VeronError::internal(format!("Failed to resolve ancestor path: {}", e)))?;
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
 fn expand_local_path(raw: &str) -> Result<PathBuf, VeronError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
@@ -99,7 +139,8 @@ fn expand_local_path(raw: &str) -> Result<PathBuf, VeronError> {
         PathBuf::from(trimmed)
     };
 
-    let normalized = path.to_string_lossy().to_string();
+    let resolved = canonicalize_for_policy(&path)?;
+    let normalized = resolved.to_string_lossy().to_string();
     if is_protected_path(&normalized, FsScope::Local) {
         return Err(VeronError::new(
             StatusCode::FORBIDDEN,
@@ -107,7 +148,17 @@ fn expand_local_path(raw: &str) -> Result<PathBuf, VeronError> {
         ));
     }
 
-    Ok(path)
+    Ok(resolved)
+}
+
+fn ensure_path_confined(path: &StdPath, allowed_roots: &[PathBuf]) -> Result<(), VeronError> {
+    if allowed_roots.is_empty() || !allowed_roots.iter().any(|root| path.starts_with(root)) {
+        return Err(VeronError::new(
+            StatusCode::FORBIDDEN,
+            "Local config path must reside inside the user's home or an allowed workspace root",
+        ));
+    }
+    Ok(())
 }
 
 fn conflict_response(current_sha256: &str) -> Response {
@@ -692,9 +743,14 @@ pub async fn get_config_content_handler(
             .map_err(|e| VeronError::internal(e.to_string()))??
     } else {
         let path = config.path.clone();
-        tokio::task::spawn_blocking(move || read_local_config(&path))
-            .await
-            .map_err(|e| VeronError::internal(e.to_string()))??
+        let allowed_roots = crate::server::handlers::files::confinement::local_fs_allowed_roots(&state.manager);
+        tokio::task::spawn_blocking(move || {
+            let resolved = expand_local_path(&path)?;
+            ensure_path_confined(&resolved, &allowed_roots)?;
+            read_local_config(&resolved.to_string_lossy())
+        })
+        .await
+        .map_err(|e| VeronError::internal(e.to_string()))??
     };
 
     Ok(Json(result))
@@ -735,9 +791,12 @@ pub async fn save_config_content_handler(
             Err(e) => return VeronError::internal(e.to_string()).into_response(),
         }
     } else {
+        let allowed_roots = crate::server::handlers::files::confinement::local_fs_allowed_roots(&state.manager);
         match tokio::task::spawn_blocking(move || {
+            let resolved = expand_local_path(&path).map_err(LocalWriteError::Error)?;
+            ensure_path_confined(&resolved, &allowed_roots).map_err(LocalWriteError::Error)?;
             write_local_config(
-                &path,
+                &resolved.to_string_lossy(),
                 &content,
                 expected.as_deref(),
                 is_secret,

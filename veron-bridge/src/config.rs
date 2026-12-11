@@ -79,18 +79,23 @@ impl BridgeConfig {
             .unwrap_or_else(|_| PathBuf::from("."));
 
         let default_env = home.join(".config").join("veron-bridge").join(".env");
-        let chosen_env = env_path.map(Path::to_path_buf).or_else(|| {
-            if default_env.is_file() {
-                Some(default_env)
-            } else {
-                let local = PathBuf::from(".env");
-                if local.is_file() {
-                    Some(local)
+        // Never fall back to an untrusted `./.env` in the current working
+        // directory (which could override `AGY_BIN` or redirect tokens).
+        let chosen_env = env_path
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                std::env::var("VERON_BRIDGE_ENV_FILE")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| {
+                if default_env.is_file() {
+                    Some(default_env)
                 } else {
                     None
                 }
-            }
-        });
+            });
 
         let dotenv = chosen_env
             .as_deref()

@@ -402,16 +402,32 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
             ticks = ticks.wrapping_add(1);
             let due = {
                 let guard = rem_ctx.reminders.lock().unwrap_or_else(|e| e.into_inner());
-                guard.pop_due(Utc::now())
+                guard.peek_due(Utc::now())
             };
+            let mut delivered_ids: Vec<String> = Vec::new();
             for item in due {
                 let short_id: String = item.id.chars().take(12).collect();
-                rem_ctx
-                    .remember_fired_reminder(short_id, item.text.clone())
-                    .await;
                 let (html, kb) = ui::render_fired_reminder(&item);
-                if let Err(err) = rem_ctx.tg.send_html(item.chat_id, &html, Some(&kb)).await {
-                    tracing::warn!("Failed to send due reminder: {}", err);
+                match rem_ctx.tg.send_html(item.chat_id, &html, Some(&kb)).await {
+                    Ok(_) => {
+                        rem_ctx
+                            .remember_fired_reminder(short_id, item.text.clone())
+                            .await;
+                        delivered_ids.push(item.id);
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            "Failed to send due reminder {} (will retry): {}",
+                            item.id,
+                            err
+                        );
+                    }
+                }
+            }
+            if !delivered_ids.is_empty() {
+                let guard = rem_ctx.reminders.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(err) = guard.ack_delivered(&delivered_ids) {
+                    tracing::warn!("Failed to acknowledge delivered reminders: {}", err);
                 }
             }
             if ticks.is_multiple_of(MEDIA_CLEANUP_TICKS) {
@@ -457,7 +473,11 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
         }
     );
 
-    let mut offset: i64 = 0;
+    let offset_path = ctx.cfg.data_dir.join("tg_offset.txt");
+    let mut offset: i64 = std::fs::read_to_string(&offset_path)
+        .ok()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
     loop {
         tokio::select! {
             _ = shutdown_signal() => {
@@ -475,6 +495,7 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
             updates_res = ctx.tg.get_updates(offset, 30) => {
                 match updates_res {
                     Ok(updates) => {
+                        let prev_offset = offset;
                         for upd in updates {
                             offset = upd.update_id + 1;
                             if let Some(msg) = upd.message {
@@ -507,6 +528,12 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
                                     }
                                 });
                             }
+                        }
+                        if offset != prev_offset {
+                            let _ = crate::config::write_private_atomic(
+                                &offset_path,
+                                offset.to_string().as_bytes(),
+                            );
                         }
                     }
                     Err(err) => {
@@ -2101,23 +2128,16 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                             .await;
                         return;
                     }
-                    let res = if args.starts_with("http://") || args.starts_with("https://") {
+                    let res = if crate::veron_client::is_http_url(args) {
                         ctx.veron
                             .open_url(args)
                             .await
                             .map(|_| "opened url".to_string())
                     } else {
-                        let escaped = args.replace('\'', "''");
-                        ctx.veron
-                            .exec_powershell(
-                                &format!(
-                                    "Start-Process -FilePath '{}'; Write-Output 'launched'",
-                                    escaped
-                                ),
-                                15,
-                                None,
-                            )
-                            .await
+                        match crate::veron_client::build_safe_start_process_ps(args, "launched") {
+                            Ok(ps) => ctx.veron.exec_powershell(&ps, 15, None).await,
+                            Err(err) => Err(err),
+                        }
                     };
                     match res {
                         Ok(msg_text) => {

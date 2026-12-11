@@ -202,21 +202,12 @@ async fn run(command: Commands, cfg: BridgeConfig) -> Result<i32, String> {
                 cfg.veron_token_file,
             )?;
             let trimmed = target.trim();
-            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            if veron_client::is_http_url(trimmed) {
                 let res = client.open_url(trimmed).await?;
                 println!("{}", serde_json::to_string(&res).unwrap_or_default());
             } else {
-                let escaped = trimmed.replace('\'', "''");
-                let out = client
-                    .exec_powershell(
-                        &format!(
-                            "Start-Process -FilePath '{}'; Write-Output 'LAUNCHED'",
-                            escaped
-                        ),
-                        15,
-                        None,
-                    )
-                    .await?;
+                let ps = veron_client::build_safe_start_process_ps(trimmed, "LAUNCHED")?;
+                let out = client.exec_powershell(&ps, 15, None).await?;
                 print!("{}", out);
             }
             Ok(0)
@@ -246,7 +237,7 @@ async fn run(command: Commands, cfg: BridgeConfig) -> Result<i32, String> {
                     media.join(format!("pc_screen_{}.jpg", chrono::Utc::now().timestamp()))
                 }
             };
-            std::fs::write(&out_path, &bytes)
+            config::write_private_atomic(&out_path, &bytes)
                 .map_err(|e| format!("Failed to save screenshot: {}", e))?;
 
             if tg && !cfg.telegram_bot_token.is_empty() {

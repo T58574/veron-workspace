@@ -112,7 +112,7 @@ export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = {
   defaultOpen: 'veron',
   localOpen: 'veron',
   showFullUrl: false,
-  annotationScreenshots: 'always',
+  annotationScreenshots: 'on_request',
   trafficRouting: 'direct',
 };
 
@@ -135,7 +135,7 @@ export function loadBrowserPreferences(storage: PreferenceStorage = browserStora
     annotationScreenshots: readEnum(
       PREFERENCE_KEYS.browserAnnotationScreenshots,
       ['always', 'on_request', 'disabled'],
-      'always',
+      'on_request',
       storage
     ),
     trafficRouting: readEnum(

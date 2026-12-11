@@ -37,9 +37,10 @@ pub async fn get_servers_handler(State(state): State<AppState>) -> impl IntoResp
 pub async fn save_server_handler(
     State(state): State<AppState>,
     Json(server): Json<crate::session::RemoteServer>,
-) -> impl IntoResponse {
+) -> Result<Json<crate::session::RemoteServer>, VeronError> {
+    crate::ssh::SshOptions::validate_server(&server).map_err(VeronError::bad_request)?;
     let saved = state.manager.save_server(server);
-    Json(saved).into_response()
+    Ok(Json(saved))
 }
 
 pub async fn delete_server_handler(

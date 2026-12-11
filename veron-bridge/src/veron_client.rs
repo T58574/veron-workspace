@@ -106,6 +106,33 @@ pub struct VeronClient {
     http: Client,
 }
 
+/// Returns true if `target` is an HTTP(S) URL (case-insensitive scheme).
+pub fn is_http_url(target: &str) -> bool {
+    let lower = target.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// Builds a PowerShell `Start-Process` command that decodes `target` from
+/// Base64 UTF-8 at runtime so neither ASCII quotes, Unicode typographic
+/// quotes (`‘`/`’`), nor subexpressions can inject PowerShell code.
+pub fn build_safe_start_process_ps(target: &str, label: &str) -> Result<String, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("Target path cannot be empty".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("Target path contains disallowed control characters".to_string());
+    }
+    if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        return Err("UNC network paths are blocked for pc-open".to_string());
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(trimmed.as_bytes());
+    Ok(format!(
+        "$t = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{}')); Start-Process -FilePath $t; Write-Output '{}'",
+        b64, label
+    ))
+}
+
 impl VeronClient {
     pub fn new(
         host: impl Into<String>,
@@ -289,14 +316,15 @@ impl VeronClient {
             .await
             .map_err(|e| format!("Veron request failed: {}", e))?;
         let status = resp.status();
-        let data: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("Invalid JSON from Veron: {}", e))?;
+        let raw_text = resp.text().await.unwrap_or_default();
+        let data: serde_json::Value = serde_json::from_str(&raw_text)
+            .unwrap_or_else(|_| serde_json::json!({ "error": raw_text }));
 
         if !status.is_success() {
             let msg = data["error"]
                 .as_str()
+                .or_else(|| data["stderr"].as_str())
+                .filter(|s| !s.trim().is_empty())
                 .unwrap_or("Veron exec failed")
                 .to_string();
             return Err(format!("HTTP {}: {}", status, msg));
@@ -304,6 +332,18 @@ impl VeronClient {
 
         let stdout = data["stdout"].as_str().unwrap_or_default();
         let stderr = data["stderr"].as_str().unwrap_or_default();
+        let ok = data["ok"].as_bool().unwrap_or(true);
+        let exit_code = data["exit_code"].as_i64().unwrap_or(0);
+        if !ok || exit_code != 0 {
+            let detail = if !stderr.trim().is_empty() {
+                stderr.trim()
+            } else if !stdout.trim().is_empty() {
+                stdout.trim()
+            } else {
+                "Command failed"
+            };
+            return Err(format!("PowerShell exited with code {}: {}", exit_code, detail));
+        }
         if !stderr.trim().is_empty() && stdout.trim().is_empty() {
             Ok(stderr.to_string())
         } else if !stderr.trim().is_empty() {
@@ -328,17 +368,26 @@ impl VeronClient {
             .await
             .map_err(|e| format!("Veron open-url failed: {}", e))?;
         let status = resp.status();
-        let data: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("Invalid JSON from Veron: {}", e))?;
+        let raw_text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(data["error"]
-                .as_str()
-                .unwrap_or("Veron open-url failed")
-                .to_string());
+            let err_msg = serde_json::from_str::<serde_json::Value>(&raw_text)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(String::from))
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if raw_text.trim().is_empty() {
+                        format!("Veron open-url failed (HTTP {})", status)
+                    } else {
+                        raw_text.trim().to_string()
+                    }
+                });
+            return Err(err_msg);
         }
-        Ok(data)
+        if raw_text.trim().is_empty() {
+            return Ok(serde_json::json!({ "ok": true, "url": target_url }));
+        }
+        serde_json::from_str(&raw_text)
+            .or_else(|_| Ok(serde_json::json!({ "ok": true, "raw": raw_text.trim() })))
     }
 
     pub async fn get_clipboard(&self) -> Result<String, String> {

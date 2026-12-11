@@ -203,12 +203,38 @@ pub async fn serve_capture_file_handler(
 
     match std::fs::read(&file_path) {
         Ok(data) => {
-            let mime = mime_guess::from_path(&filename).first_or_octet_stream();
+            let ext = std::path::Path::new(&filename)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            let is_active_content = matches!(
+                ext.as_str(),
+                "html" | "htm" | "xhtml" | "svg" | "xml" | "js" | "mjs" | "cjs"
+            );
+            let mime = if is_active_content {
+                "application/octet-stream".to_string()
+            } else {
+                mime_guess::from_path(&filename)
+                    .first_or_octet_stream()
+                    .to_string()
+            };
+            let disposition = if is_active_content {
+                "attachment"
+            } else {
+                "inline"
+            };
             (
                 StatusCode::OK,
                 [
-                    (header::CONTENT_TYPE, mime.as_ref()),
-                    (header::CACHE_CONTROL, "public, max-age=86400"),
+                    (header::CONTENT_TYPE, mime),
+                    (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                    (
+                        header::CONTENT_SECURITY_POLICY,
+                        "sandbox; default-src 'none'".to_string(),
+                    ),
+                    (header::CONTENT_DISPOSITION, disposition.to_string()),
                 ],
                 data,
             )

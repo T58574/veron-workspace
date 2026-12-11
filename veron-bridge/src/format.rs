@@ -795,32 +795,52 @@ fn replace_underscore_italic(input: &str) -> String {
 }
 
 /// Extracts optional `[[BTN:Label|Value]]` quick-reply tags from an agent response.
+/// Ignores tags inside fenced code blocks (```...```) so quoted code or external
+/// file contents cannot inject hidden action buttons.
 /// Returns `(cleaned_text, buttons)` where each button is `(label, callback_value)`.
 pub fn extract_inline_buttons(raw: &str) -> (String, Vec<(String, String)>) {
     let mut buttons = Vec::new();
     let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
+    let mut in_fence = false;
 
-    while let Some(start) = rest.find("[[BTN:") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 6..];
-        let Some(end) = after.find("]]") else {
-            out.push_str("[[BTN:");
-            rest = after;
-            continue;
-        };
-        let spec = &after[..end];
-        let (label, value) = match spec.split_once('|') {
-            Some((l, v)) => (l.trim(), v.trim()),
-            None => (spec.trim(), spec.trim()),
-        };
-        if !label.is_empty() {
-            let val = if value.is_empty() { label } else { value };
-            buttons.push((label.to_string(), val.to_string()));
+    for (idx, line) in raw.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
         }
-        rest = &after[end + 2..];
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            out.push_str(line);
+            continue;
+        }
+        if in_fence || !line.contains("[[BTN:") {
+            out.push_str(line);
+            continue;
+        }
+
+        let mut rest = line;
+        while let Some(start) = rest.find("[[BTN:") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 6..];
+            let Some(end) = after.find("]]") else {
+                out.push_str("[[BTN:");
+                rest = after;
+                continue;
+            };
+            let spec = &after[..end];
+            let (label, value) = match spec.split_once('|') {
+                Some((l, v)) => (l.trim(), v.trim()),
+                None => (spec.trim(), spec.trim()),
+            };
+            if !label.is_empty() {
+                let val = if value.is_empty() { label } else { value };
+                buttons.push((label.to_string(), val.to_string()));
+            }
+            rest = &after[end + 2..];
+        }
+        out.push_str(rest);
     }
-    out.push_str(rest);
+
     (out.trim().to_string(), buttons)
 }
 

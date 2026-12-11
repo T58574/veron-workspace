@@ -66,9 +66,9 @@ pub async fn get_listening_ports_handler(
 
 pub async fn open_url_handler(
     Json(payload): Json<OpenUrlPayload>,
-) -> Result<StatusCode, (StatusCode, String)> {
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     match crate::ports::open_browser_url(&payload.url) {
-        Ok(_) => Ok(StatusCode::OK),
+        Ok(_) => Ok(Json(serde_json::json!({ "ok": true, "url": payload.url }))),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e)),
     }
 }

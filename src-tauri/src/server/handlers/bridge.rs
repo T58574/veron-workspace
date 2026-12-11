@@ -148,12 +148,23 @@ fn deploy_remote_bridge(
     binary_bytes: &[u8],
     payload: &InstallBridgePayload,
 ) -> Result<serde_json::Value, VeronError> {
+    let sanitize_env = |name: &str, raw: &str| -> Result<String, VeronError> {
+        let trimmed = raw.trim();
+        if trimmed.contains('\n') || trimmed.contains('\r') || trimmed.contains('\0') {
+            return Err(VeronError::bad_request(format!(
+                "{} must not contain newline or NUL characters",
+                name
+            )));
+        }
+        Ok(trimmed.to_string())
+    };
+
     let mut env_updates = serde_json::Map::new();
     if let Some(ref tok) = payload.telegram_bot_token {
         if !tok.trim().is_empty() {
             env_updates.insert(
                 "TELEGRAM_BOT_TOKEN".to_string(),
-                serde_json::Value::String(tok.trim().to_string()),
+                serde_json::Value::String(sanitize_env("TELEGRAM_BOT_TOKEN", tok)?),
             );
         }
     }
@@ -161,7 +172,7 @@ fn deploy_remote_bridge(
         if !ids.trim().is_empty() {
             env_updates.insert(
                 "ALLOWED_USER_IDS".to_string(),
-                serde_json::Value::String(ids.trim().to_string()),
+                serde_json::Value::String(sanitize_env("ALLOWED_USER_IDS", ids)?),
             );
         }
     }
@@ -169,7 +180,7 @@ fn deploy_remote_bridge(
         if !cid.trim().is_empty() {
             env_updates.insert(
                 "OWNER_CHAT_ID".to_string(),
-                serde_json::Value::String(cid.trim().to_string()),
+                serde_json::Value::String(sanitize_env("OWNER_CHAT_ID", cid)?),
             );
         }
     }

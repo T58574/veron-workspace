@@ -156,7 +156,9 @@ export const RemoteModal: React.FC<RemoteModalProps> = ({ isOpen, onClose, syste
   if (!isOpen) return null;
 
   const handleCopy = () => {
-    copyToGlobalClipboard(lanUrlWithToken);
+    // Copy the exact URL displayed in the box (without silently embedding the
+    // bearer token into the clipboard; the QR code carries the pairing token).
+    copyToGlobalClipboard(lanUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

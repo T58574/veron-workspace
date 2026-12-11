@@ -308,7 +308,11 @@ fn get_listening_tcp_ports() -> Vec<(u16, u32)> {
             0,
         );
         if size_v4 > 0 {
-            let mut buffer_v4: Vec<u8> = vec![0u8; size_v4 as usize];
+            // Allocate as Vec<u32> so the buffer satisfies 4-byte alignment
+            // required by MIB_TCPTABLE_OWNER_PID (avoids UB on pointer cast).
+            let words = (size_v4 as usize).div_ceil(std::mem::size_of::<u32>());
+            let mut buffer_v4: Vec<u32> = vec![0u32; words];
+            let byte_len = buffer_v4.len() * std::mem::size_of::<u32>();
             let ret = GetExtendedTcpTable(
                 buffer_v4.as_mut_ptr() as *mut std::ffi::c_void,
                 &mut size_v4,
@@ -317,14 +321,14 @@ fn get_listening_tcp_ports() -> Vec<(u16, u32)> {
                 TCP_TABLE_OWNER_PID_LISTENER,
                 0,
             );
-            if ret == 0 && buffer_v4.len() >= std::mem::size_of::<u32>() {
+            if ret == 0 && byte_len >= std::mem::size_of::<u32>() {
                 let table = buffer_v4.as_ptr() as *const MIB_TCPTABLE_OWNER_PID;
                 let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_PID>();
-                let max_entries = (buffer_v4.len() - std::mem::size_of::<u32>()) / row_size;
-                let num_entries = ((*table).dwNumEntries as usize).min(max_entries);
+                let max_entries = (byte_len - std::mem::size_of::<u32>()) / row_size;
+                let num_entries = (std::ptr::read_unaligned(std::ptr::addr_of!((*table).dwNumEntries)) as usize).min(max_entries);
                 let rows_ptr = std::ptr::addr_of!((*table).table) as *const MIB_TCPROW_OWNER_PID;
                 for i in 0..num_entries {
-                    let row = *rows_ptr.add(i);
+                    let row = std::ptr::read_unaligned(rows_ptr.add(i));
                     let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
                     ports.push((port, row.dwOwningPid));
                 }
@@ -344,7 +348,9 @@ fn get_listening_tcp_ports() -> Vec<(u16, u32)> {
             0,
         );
         if size_v6 > 0 {
-            let mut buffer_v6: Vec<u8> = vec![0u8; size_v6 as usize];
+            let words = (size_v6 as usize).div_ceil(std::mem::size_of::<u32>());
+            let mut buffer_v6: Vec<u32> = vec![0u32; words];
+            let byte_len = buffer_v6.len() * std::mem::size_of::<u32>();
             let ret = GetExtendedTcpTable(
                 buffer_v6.as_mut_ptr() as *mut std::ffi::c_void,
                 &mut size_v6,
@@ -353,14 +359,14 @@ fn get_listening_tcp_ports() -> Vec<(u16, u32)> {
                 TCP_TABLE_OWNER_PID_LISTENER,
                 0,
             );
-            if ret == 0 && buffer_v6.len() >= std::mem::size_of::<u32>() {
+            if ret == 0 && byte_len >= std::mem::size_of::<u32>() {
                 let table = buffer_v6.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID;
                 let row_size = std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>();
-                let max_entries = (buffer_v6.len() - std::mem::size_of::<u32>()) / row_size;
-                let num_entries = ((*table).dwNumEntries as usize).min(max_entries);
+                let max_entries = (byte_len - std::mem::size_of::<u32>()) / row_size;
+                let num_entries = (std::ptr::read_unaligned(std::ptr::addr_of!((*table).dwNumEntries)) as usize).min(max_entries);
                 let rows_ptr = std::ptr::addr_of!((*table).table) as *const MIB_TCP6ROW_OWNER_PID;
                 for i in 0..num_entries {
-                    let row = *rows_ptr.add(i);
+                    let row = std::ptr::read_unaligned(rows_ptr.add(i));
                     let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
                     ports.push((port, row.dwOwningPid));
                 }

@@ -173,7 +173,9 @@ impl PtyInstance {
             .name("pty-reader".into())
             .spawn(move || {
                 let mut buffer = [0u8; 16384];
-                let mut seq: u64 = 0;
+                // Continue sequence numbering monotonically across PTY restarts
+                // so open WebSocket streams never drop post-reconnect chunks.
+                let mut seq: u64 = output.last_seq();
                 while running_clone.load(Ordering::Relaxed) {
                     match reader.read(&mut buffer) {
                         Ok(0) => {

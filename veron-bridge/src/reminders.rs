@@ -64,6 +64,28 @@ impl RemindersStore {
         Ok(item)
     }
 
+    /// Returns due reminders without deleting them so callers can acknowledge
+    /// delivery only after Telegram confirms receipt.
+    pub fn peek_due(&self, now: DateTime<Utc>) -> Vec<Reminder> {
+        self.list()
+            .into_iter()
+            .filter(|r| r.due_at <= now)
+            .collect()
+    }
+
+    /// Removes reminders whose IDs were successfully delivered.
+    pub fn ack_delivered(&self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let remaining: Vec<_> = self
+            .list()
+            .into_iter()
+            .filter(|r| !ids.iter().any(|id| id == &r.id))
+            .collect();
+        self.save(&remaining)
+    }
+
     pub fn pop_due(&self, now: DateTime<Utc>) -> Vec<Reminder> {
         let items = self.list();
         if items.is_empty() {
@@ -71,7 +93,9 @@ impl RemindersStore {
         }
         let (due, remaining): (Vec<_>, Vec<_>) = items.into_iter().partition(|r| r.due_at <= now);
         if !due.is_empty() {
-            let _ = self.save(&remaining);
+            if let Err(err) = self.save(&remaining) {
+                tracing::warn!("Failed to persist reminders after pop_due: {}", err);
+            }
         }
         due
     }
@@ -96,10 +120,9 @@ pub fn parse_reminder_spec(spec: &str) -> Result<(DateTime<Utc>, String), String
         return Ok(((now_local + delta).with_timezone(&Utc), body));
     }
 
-    // 2. "tomorrow HH:MM text" / "завтра HH:MM text"
-    if (parts[0].eq_ignore_ascii_case("tomorrow") || parts[0].eq_ignore_ascii_case("завтра"))
-        && parts.len() >= 3
-    {
+    // 2. "tomorrow HH:MM text" / "завтра HH:MM text" (Unicode case-insensitive)
+    let first_lower = parts[0].to_lowercase();
+    if (first_lower == "tomorrow" || first_lower == "завтра") && parts.len() >= 3 {
         if let Ok(t) = NaiveTime::parse_from_str(parts[1], "%H:%M") {
             let date = (now_local + Duration::days(1)).date_naive();
             let dt = local_naive_to_utc(NaiveDateTime::new(date, t))?;
@@ -153,10 +176,10 @@ fn parse_relative_duration(token: &str) -> Option<Duration> {
         return None;
     }
     match unit {
-        's' | 'с' => Some(Duration::seconds(value)),
-        'm' | 'м' => Some(Duration::minutes(value)),
-        'h' | 'ч' => Some(Duration::hours(value)),
-        'd' | 'д' => Some(Duration::days(value)),
+        's' | 'с' => Duration::try_seconds(value.min(365 * 86_400)),
+        'm' | 'м' => Duration::try_minutes(value.min(365 * 1_440)),
+        'h' | 'ч' => Duration::try_hours(value.min(365 * 24)),
+        'd' | 'д' => Duration::try_days(value.min(365)),
         _ => None,
     }
 }

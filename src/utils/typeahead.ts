@@ -21,7 +21,9 @@ const EXCLUDED_PROCESSES = new Set([
 ]);
 
 export function isLocalEchoEnabled(): boolean {
-  return readBoolean(PREFERENCE_KEYS.localEcho, true);
+  // Disabled by default so passwords, PINs, OTPs, and API keys are never
+  // echoed in plaintext before the remote PTY disables ECHO.
+  return readBoolean(PREFERENCE_KEYS.localEcho, false);
 }
 
 /**
@@ -78,15 +80,15 @@ export class TypeaheadHandler {
       return false;
     }
 
-    // 3. Password prompt detection (prevent echoing secrets on screen)
+    // 3. Secret/credential prompt detection (prevent echoing secrets on screen)
     try {
       const buffer = this.term.buffer.active;
       const absCursorY = buffer.baseY + buffer.cursorY;
       const currentLine = buffer.getLine(absCursorY)?.translateToString().toLowerCase() || '';
       if (
-        currentLine.includes('password') ||
-        currentLine.includes('passphrase') ||
-        currentLine.includes('пароль')
+        /(password|passphrase|passcode|pin|otp|token|secret|api[_ -]?key|sudo|парол|код|секрет|ключ)/i.test(
+          currentLine
+        )
       ) {
         return false;
       }

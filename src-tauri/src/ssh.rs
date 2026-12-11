@@ -165,17 +165,55 @@ impl SshOptions {
         args
     }
 
-    /// The destination host argument.
-    pub fn target(server: &RemoteServer) -> String {
-        format!("{}@{}", server.user, server.host)
+    /// Validates that `user`, `host`, and `port` cannot inject OpenSSH flags
+    /// or break POSIX argument boundaries.
+    pub fn validate_server(server: &RemoteServer) -> Result<(), String> {
+        let user = server.user.trim();
+        let host = server.host.trim();
+        if user.is_empty() {
+            return Err("SSH user cannot be empty".to_string());
+        }
+        if host.is_empty() {
+            return Err("SSH host cannot be empty".to_string());
+        }
+        if server.port == 0 {
+            return Err("SSH port must be between 1 and 65535".to_string());
+        }
+        if user.starts_with('-') || host.starts_with('-') {
+            return Err("SSH user and host cannot start with '-'".to_string());
+        }
+        let has_bad = |s: &str| {
+            s.chars().any(|c| {
+                c.is_whitespace() || c.is_control() || matches!(c, '@' | '/' | '\\' | '\'' | '"')
+            })
+        };
+        if has_bad(user) {
+            return Err("SSH user contains disallowed characters".to_string());
+        }
+        if has_bad(host) {
+            return Err("SSH host contains disallowed characters".to_string());
+        }
+        if let Some(ref key) = server.key_path {
+            if key.chars().any(|c| c.is_control()) || key.trim().starts_with('-') {
+                return Err("SSH key_path contains disallowed characters".to_string());
+            }
+        }
+        Ok(())
     }
 
-    /// The full argument vector for `ssh`, destination host last.
+    /// The destination host argument.
+    pub fn target(server: &RemoteServer) -> String {
+        format!("{}@{}", server.user.trim(), server.host.trim())
+    }
+
+    /// The full argument vector for `ssh`, with `--` before destination host
+    /// so untrusted host/user values can never be parsed as OpenSSH flags.
     ///
     /// This is the single place that defines the argument order, so both
     /// `base_command` and `shell_command` (and the tests) cannot drift.
     pub fn arg_vec(&self, server: &RemoteServer) -> Vec<String> {
         let mut args = self.connection_args(server);
+        args.push("--".to_string());
         args.push(Self::target(server));
         args
     }
@@ -202,7 +240,8 @@ impl SshOptions {
         for arg in self.connection_args(server) {
             parts.push(shell_quote(&arg));
         }
-        parts.push(Self::target(server));
+        parts.push("--".to_string());
+        parts.push(shell_quote(&Self::target(server)));
         parts.push(shell_quote(remote_command));
         parts.join(" ")
     }

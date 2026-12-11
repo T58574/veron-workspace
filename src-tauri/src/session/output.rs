@@ -69,6 +69,12 @@ impl SessionOutput {
         let _ = self.tx.send(chunk);
     }
 
+    /// Returns the last recorded sequence number so restarted PTY instances
+    /// continue monotonically instead of resetting to 0.
+    pub fn last_seq(&self) -> u64 {
+        self.history.lock().last_seq
+    }
+
     /// Subscribes to the live stream.
     pub fn subscribe(&self) -> broadcast::Receiver<OutputChunk> {
         self.tx.subscribe()

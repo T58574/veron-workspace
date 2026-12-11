@@ -52,6 +52,7 @@ const LOCAL_PROTECTED_TREES: &[&str] = &[
     "/proc",
     "c:/windows",
     "c:/program files",
+    "c:/program files (x86)",
     "c:/programdata",
 ];
 
@@ -61,14 +62,37 @@ const LOCAL_PROTECTED_TREES: &[&str] = &[
 /// the roots are protected — their home directory is theirs to delete.
 const REMOTE_PROTECTED: &[&str] = &["/", "/home", "/root", "/etc"];
 
-/// Normalise a path for the comparison: forward slashes, no trailing slash,
-/// lower case.
+/// Normalise a path for the comparison: forward slashes, strip Windows
+/// extended-length `\\?\` prefix, collapse duplicate slashes, no trailing
+/// slash, lower case.
 fn normalize(path: &str) -> String {
     let mut normalized = path.trim().replace('\\', "/").to_lowercase();
+    if let Some(stripped) = normalized.strip_prefix("//?/") {
+        normalized = stripped.to_string();
+    } else if let Some(stripped) = normalized.strip_prefix("//./") {
+        normalized = stripped.to_string();
+    }
+    while normalized.contains("//") {
+        normalized = normalized.replace("//", "/");
+    }
     while normalized.len() > 1 && normalized.ends_with('/') {
         normalized.pop();
     }
     normalized
+}
+
+/// Returns true if `path` refers to a filesystem root such as `/` or `C:\`.
+pub fn is_filesystem_root(path: &str) -> bool {
+    let n = normalize(path);
+    if n == "/" {
+        return true;
+    }
+    let bytes = n.as_bytes();
+    (bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        || (bytes.len() == 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/')
 }
 
 /// Does `path` sit under `tree`, component by component?
@@ -90,10 +114,13 @@ fn is_under(path: &str, tree: &str) -> bool {
 pub fn is_valid_entry_name(name: &str) -> bool {
     let trimmed = name.trim();
     !trimmed.is_empty()
+        && trimmed != "."
+        && trimmed != ".."
         && !trimmed.contains('/')
         && !trimmed.contains('\\')
         && !trimmed.contains("..")
         && !trimmed.contains(':')
+        && !trimmed.contains('\0')
 }
 
 /// May this path be deleted?

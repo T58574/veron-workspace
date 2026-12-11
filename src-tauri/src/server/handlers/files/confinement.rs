@@ -31,8 +31,12 @@ pub fn local_fs_allowed_roots(manager: &SessionManager) -> Vec<PathBuf> {
 
     add_root(get_default_linux_home());
     for workspace in manager.list_workspaces() {
-        if !workspace.path.trim().is_empty() {
-            add_root(PathBuf::from(workspace.path.trim()));
+        let trimmed = workspace.path.trim();
+        if !trimmed.is_empty()
+            && !crate::fs_policy::is_filesystem_root(trimmed)
+            && !crate::fs_policy::is_protected_path(trimmed, crate::fs_policy::FsScope::Local)
+        {
+            add_root(PathBuf::from(trimmed));
         }
     }
 
