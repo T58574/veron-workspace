@@ -1,12 +1,12 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use veron_bridge::config::BridgeConfig;
+use veron_bridge::config::{self, BridgeConfig};
 use veron_bridge::daemon;
 use veron_bridge::mind::{run_mind_command, MindCommand};
 use veron_bridge::notes::{NoteSource, NotesStore};
 use veron_bridge::reminders::{parse_reminder_spec, RemindersStore};
 use veron_bridge::telegram::TelegramClient;
-use veron_bridge::veron_client::VeronClient;
+use veron_bridge::veron_client::{self, VeronClient};
 
 #[derive(Parser)]
 #[command(

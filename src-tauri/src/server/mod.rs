@@ -82,6 +82,7 @@ impl AppState {
     }
 }
 
+#[cfg(test)]
 pub fn is_allowed_origin(origin: &HeaderValue) -> bool {
     is_allowed_origin_with_lan(origin, false)
 }
@@ -553,11 +554,11 @@ pub async fn static_file_handler(
     //    window.__VERON_TOKEN__ to untrusted files in that directory.
     let allow_disk_dist = cfg!(debug_assertions)
         || std::env::var("VERON_DEV_DIST").ok().as_deref() == Some("1");
+    let disk_roots = [
+        std::path::PathBuf::from("./dist"),
+        std::path::PathBuf::from("../dist"),
+    ];
     if allow_disk_dist {
-        let disk_roots = [
-            std::path::PathBuf::from("./dist"),
-            std::path::PathBuf::from("../dist"),
-        ];
         for root in &disk_roots {
             if let Ok(canon_root) = root.canonicalize() {
                 let target = canon_root.join(rel_path);
@@ -590,19 +591,21 @@ pub async fn static_file_handler(
     let is_spa_page_route = !is_iframe_request && (!has_file_extension || rel_path == "index.html");
 
     if is_spa_page_route {
-        for root in &disk_roots {
-            if let Ok(canon_root) = root.canonicalize() {
-                let index_path = canon_root.join("index.html");
-                if index_path.exists() && index_path.is_file() {
-                    if let Ok(data) = std::fs::read(&index_path) {
-                        return (
-                            [
-                                (header::CONTENT_TYPE, "text/html"),
-                                (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
-                            ],
-                            data,
-                        )
-                            .into_response();
+        if allow_disk_dist {
+            for root in &disk_roots {
+                if let Ok(canon_root) = root.canonicalize() {
+                    let index_path = canon_root.join("index.html");
+                    if index_path.exists() && index_path.is_file() {
+                        if let Ok(data) = std::fs::read(&index_path) {
+                            return (
+                                [
+                                    (header::CONTENT_TYPE, "text/html"),
+                                    (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+                                ],
+                                data,
+                            )
+                                .into_response();
+                        }
                     }
                 }
             }

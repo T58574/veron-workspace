@@ -139,6 +139,13 @@ fn expand_local_path(raw: &str) -> Result<PathBuf, VeronError> {
         PathBuf::from(trimmed)
     };
 
+    if is_protected_path(trimmed, FsScope::Local) {
+        return Err(VeronError::new(
+            StatusCode::FORBIDDEN,
+            "Access to protected system paths is blocked for local configs",
+        ));
+    }
+
     let resolved = canonicalize_for_policy(&path)?;
     let normalized = resolved.to_string_lossy().to_string();
     if is_protected_path(&normalized, FsScope::Local) {
@@ -1002,6 +1009,13 @@ mod tests {
         let manager = Arc::new(SessionManager::with_paths(VeronPaths::in_dir(
             root.join(".veron"),
         )));
+        manager.add_workspace(
+            "cfg-test".to_string(),
+            Some(root.to_string_lossy().into_owned()),
+            None,
+            None,
+            None,
+        );
         let app = create_router(AppState::for_test(manager.clone()));
 
         // 1. Create named config
