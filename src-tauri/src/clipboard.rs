@@ -1,3 +1,53 @@
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+const MAX_CLIPBOARD_IMAGE_BYTES: usize = 50 * 1024 * 1024;
+
+/// Wraps a raw Win32 `CF_DIB` payload with a 14-byte `BITMAPFILEHEADER` so
+/// standard image decoders (browsers, canvas, `createImageBitmap`) can read it
+/// directly as `image/bmp`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
+    if dib.len() < 40 || dib.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+        return None;
+    }
+
+    let bi_size = u32::from_le_bytes(dib[0..4].try_into().ok()?);
+    if bi_size < 40 || (bi_size as usize) > dib.len() {
+        return None;
+    }
+
+    let bi_bit_count = u16::from_le_bytes(dib[14..16].try_into().ok()?);
+    let bi_compression = u32::from_le_bytes(dib[16..20].try_into().ok()?);
+    let bi_clr_used = u32::from_le_bytes(dib[32..36].try_into().ok()?);
+
+    const BI_BITFIELDS: u32 = 3;
+    let color_table_bytes: u32 = if bi_clr_used > 0 {
+        bi_clr_used.checked_mul(4)?
+    } else if bi_bit_count > 0 && bi_bit_count <= 8 {
+        1u32.checked_shl(bi_bit_count as u32)?.checked_mul(4)?
+    } else if bi_size == 40 && bi_compression == BI_BITFIELDS {
+        // BITMAPINFOHEADER + BI_BITFIELDS stores 3 DWORD color masks after the 40-byte header.
+        // BITMAPV4HEADER (108) and BITMAPV5HEADER (124) include the masks inside biSize.
+        12
+    } else {
+        0
+    };
+
+    let pixel_offset = 14u32.checked_add(bi_size)?.checked_add(color_table_bytes)?;
+    let dib_len_u32 = u32::try_from(dib.len()).ok()?;
+    let file_size = 14u32.checked_add(dib_len_u32)?;
+    if pixel_offset > file_size {
+        return None;
+    }
+
+    let mut bmp = Vec::with_capacity(file_size as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_size.to_le_bytes());
+    bmp.extend_from_slice(&[0u8; 4]);
+    bmp.extend_from_slice(&pixel_offset.to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Some(bmp)
+}
+
 #[cfg(windows)]
 pub fn set_clipboard(text: &str) -> Result<(), String> {
     use std::ffi::OsStr;
@@ -116,6 +166,83 @@ pub fn get_clipboard() -> Result<String, String> {
     }
 }
 
+#[cfg(windows)]
+pub fn get_clipboard_image() -> Result<Option<(Vec<u8>, &'static str)>, String> {
+    extern "system" {
+        fn OpenClipboard(hWndNewOwner: *mut std::ffi::c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn GetClipboardData(uFormat: u32) -> *mut std::ffi::c_void;
+        fn GlobalLock(hMem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn GlobalUnlock(hMem: *mut std::ffi::c_void) -> i32;
+        fn GlobalSize(hMem: *mut std::ffi::c_void) -> usize;
+        fn IsClipboardFormatAvailable(format: u32) -> i32;
+        fn RegisterClipboardFormatW(lpszFormat: *const u16) -> u32;
+    }
+
+    const CF_DIB: u32 = 8;
+    const PNG_NAME: [u16; 4] = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
+
+    unsafe fn read_format_bytes(format: u32) -> Option<Vec<u8>> {
+        let h_mem = GetClipboardData(format);
+        if h_mem.is_null() {
+            return None;
+        }
+        let size = GlobalSize(h_mem);
+        if size == 0 || size > MAX_CLIPBOARD_IMAGE_BYTES {
+            return None;
+        }
+        let p_lock = GlobalLock(h_mem) as *const u8;
+        if p_lock.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(p_lock, size).to_vec();
+        GlobalUnlock(h_mem);
+        Some(bytes)
+    }
+
+    unsafe {
+        let png_format = RegisterClipboardFormatW(PNG_NAME.as_ptr());
+        let has_png = png_format != 0 && IsClipboardFormatAvailable(png_format) != 0;
+        let has_dib = IsClipboardFormatAvailable(CF_DIB) != 0;
+        if !has_png && !has_dib {
+            return Ok(None);
+        }
+
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return Err("Failed to open clipboard".to_string());
+        }
+
+        let result = if has_png {
+            if let Some(png_bytes) = read_format_bytes(png_format) {
+                Some((png_bytes, "image/png"))
+            } else if has_dib {
+                read_format_bytes(CF_DIB)
+                    .and_then(|dib| dib_to_bmp(&dib))
+                    .map(|bmp| (bmp, "image/bmp"))
+            } else {
+                None
+            }
+        } else if has_dib {
+            read_format_bytes(CF_DIB)
+                .and_then(|dib| dib_to_bmp(&dib))
+                .map(|bmp| (bmp, "image/bmp"))
+        } else {
+            None
+        };
+
+        CloseClipboard();
+        Ok(result)
+    }
+}
+
 /// Clipboard helper programs, in order of preference.
 ///
 /// Each entry is (write program, write args, read program, read args).
@@ -229,13 +356,136 @@ pub fn get_clipboard() -> Result<String, String> {
     Err("Clipboard is not supported on this platform".to_string())
 }
 
+#[cfg(target_os = "linux")]
+pub fn get_clipboard_image() -> Result<Option<(Vec<u8>, &'static str)>, String> {
+    use std::process::Command;
+
+    const IMAGE_MIMES: &[&str] = &["image/png", "image/webp", "image/jpeg", "image/bmp"];
+
+    if which::which("wl-paste").is_ok() {
+        if let Ok(types_out) = Command::new("wl-paste").arg("--list-types").output() {
+            if types_out.status.success() {
+                let types_str = String::from_utf8_lossy(&types_out.stdout);
+                for &mime in IMAGE_MIMES {
+                    if types_str.lines().any(|line| line.trim() == mime) {
+                        if let Ok(img_out) = Command::new("wl-paste")
+                            .args(["--no-newline", "--type", mime])
+                            .output()
+                        {
+                            if img_out.status.success()
+                                && !img_out.stdout.is_empty()
+                                && img_out.stdout.len() <= MAX_CLIPBOARD_IMAGE_BYTES
+                            {
+                                return Ok(Some((img_out.stdout, mime)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(None);
+    }
+
+    if which::which("xclip").is_ok() {
+        if let Ok(targets_out) = Command::new("xclip")
+            .args(["-selection", "clipboard", "-t", "TARGETS", "-o"])
+            .output()
+        {
+            if targets_out.status.success() {
+                let targets_str = String::from_utf8_lossy(&targets_out.stdout);
+                for &mime in IMAGE_MIMES {
+                    if targets_str.lines().any(|line| line.trim() == mime) {
+                        if let Ok(img_out) = Command::new("xclip")
+                            .args(["-selection", "clipboard", "-t", mime, "-o"])
+                            .output()
+                        {
+                            if img_out.status.success()
+                                && !img_out.stdout.is_empty()
+                                && img_out.stdout.len() <= MAX_CLIPBOARD_IMAGE_BYTES
+                            {
+                                return Ok(Some((img_out.stdout, mime)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn get_clipboard_image() -> Result<Option<(Vec<u8>, &'static str)>, String> {
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::dib_to_bmp;
+
     #[cfg(windows)]
     use super::*;
 
     #[cfg(not(windows))]
     use super::{available_helper, get_clipboard, run_helper, set_clipboard};
+
+    #[test]
+    fn test_dib_to_bmp_24bit_rgb() {
+        let mut dib = vec![0u8; 40 + 4];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes()); // biSize
+        dib[4..8].copy_from_slice(&1i32.to_le_bytes()); // width = 1
+        dib[8..12].copy_from_slice(&1i32.to_le_bytes()); // height = 1
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes()); // planes = 1
+        dib[14..16].copy_from_slice(&24u16.to_le_bytes()); // 24 bpp
+        dib[16..20].copy_from_slice(&0u32.to_le_bytes()); // BI_RGB
+
+        let bmp = dib_to_bmp(&dib).expect("valid 24-bit DIB should convert");
+        assert_eq!(&bmp[0..2], b"BM");
+        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()), 14 + 44);
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 14 + 40);
+        assert_eq!(&bmp[14..], dib.as_slice());
+    }
+
+    #[test]
+    fn test_dib_to_bmp_32bit_bitfields_adds_mask_offset() {
+        let mut dib = vec![0u8; 40 + 12 + 4];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[14..16].copy_from_slice(&32u16.to_le_bytes());
+        dib[16..20].copy_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+
+        let bmp = dib_to_bmp(&dib).expect("valid 32-bit BI_BITFIELDS DIB should convert");
+        assert_eq!(
+            u32::from_le_bytes(bmp[10..14].try_into().unwrap()),
+            14 + 40 + 12
+        );
+    }
+
+    #[test]
+    fn test_dib_to_bmp_8bit_palette() {
+        let mut dib = vec![0u8; 40 + 256 * 4 + 4];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[14..16].copy_from_slice(&8u16.to_le_bytes());
+
+        let bmp = dib_to_bmp(&dib).expect("valid 8-bit DIB should convert");
+        assert_eq!(
+            u32::from_le_bytes(bmp[10..14].try_into().unwrap()),
+            14 + 40 + 256 * 4
+        );
+    }
+
+    #[test]
+    fn test_dib_to_bmp_rejects_truncated_or_invalid_header() {
+        assert!(dib_to_bmp(&[0u8; 10]).is_none());
+
+        let mut bad_size = vec![0u8; 44];
+        bad_size[0..4].copy_from_slice(&12u32.to_le_bytes()); // < 40
+        assert!(dib_to_bmp(&bad_size).is_none());
+
+        let mut huge_size = vec![0u8; 44];
+        huge_size[0..4].copy_from_slice(&1000u32.to_le_bytes()); // > len
+        assert!(dib_to_bmp(&huge_size).is_none());
+    }
 
     #[test]
     #[cfg(windows)]

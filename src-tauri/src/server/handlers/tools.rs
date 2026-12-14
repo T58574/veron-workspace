@@ -1,7 +1,7 @@
 use crate::server::AppState;
 use axum::{
     extract::{Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::IntoResponse,
     Json,
 };
@@ -110,6 +110,32 @@ pub async fn get_clipboard_handler() -> impl IntoResponse {
                 success: false,
                 text: Some(err),
             }),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn get_clipboard_image_handler() -> impl IntoResponse {
+    match tokio::task::spawn_blocking(crate::clipboard::get_clipboard_image).await {
+        Ok(Ok(Some((bytes, mime)))) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, "no-store"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(Ok(None)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(err)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "success": false, "error": err })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "success": false, "error": format!("Clipboard task failed: {}", err) })),
         )
             .into_response(),
     }

@@ -4,12 +4,13 @@ import { CapturePathFormat, SessionInfo } from '../../types';
 import {
   copyToGlobalClipboard,
   readFromGlobalClipboard,
+  readImageFromGlobalClipboard,
   uploadScreenshot,
 } from '../../services/api';
 import {
   optimizeImageForAi,
   extractImageFiles,
-  readClipboardImages,
+  readClipboardImagesDetailed,
   formatTokenEstimate,
 } from '../../utils/imageOptimizer';
 import { TerminalTransport } from './terminalTransport';
@@ -94,10 +95,17 @@ export function useTerminalClipboard({
   const tryReadClipboardImage = useCallback(async (): Promise<boolean> => {
     if (!session || isUploadingRef.current) return false;
     try {
-      const files = await readClipboardImages();
+      const { files, readable, hadItems } = await readClipboardImagesDetailed();
       if (files.length > 0) {
         await processAndUploadImage(files[0]);
         return true;
+      }
+      if (!readable || !hadItems) {
+        const backendImage = await readImageFromGlobalClipboard();
+        if (backendImage) {
+          await processAndUploadImage(backendImage);
+          return true;
+        }
       }
     } catch {}
     return false;
@@ -183,6 +191,13 @@ export function useTerminalClipboard({
           event.clipboardData?.getData('text');
 
         if (!text) {
+          const backendImage = await readImageFromGlobalClipboard();
+          if (backendImage) {
+            event.preventDefault();
+            event.stopPropagation();
+            await processAndUploadImage(backendImage);
+            return;
+          }
           try {
             text = await readFromGlobalClipboard();
           } catch {}

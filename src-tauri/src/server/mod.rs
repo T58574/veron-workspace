@@ -397,6 +397,10 @@ pub fn create_router(state: AppState) -> Router {
             get(handlers::tools::get_clipboard_handler)
                 .post(handlers::tools::set_clipboard_handler),
         )
+        .route(
+            "/api/clipboard/image",
+            get(handlers::tools::get_clipboard_image_handler),
+        )
         // Remote server routes
         .route(
             "/api/servers",

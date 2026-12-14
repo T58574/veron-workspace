@@ -201,11 +201,20 @@ export function extractImageFiles(dataTransfer: DataTransfer | null): File[] {
   return files;
 }
 
+export interface ClipboardImageReadResult {
+  files: File[];
+  readable: boolean;
+  hadItems: boolean;
+}
+
 /**
- * Reads image files from navigator.clipboard API if available
+ * Reads image files from navigator.clipboard API and reports whether the API
+ * was actually permitted/available so callers can fall back to the native backend.
  */
-export async function readClipboardImages(): Promise<File[]> {
-  if (!navigator.clipboard?.read) return [];
+export async function readClipboardImagesDetailed(): Promise<ClipboardImageReadResult> {
+  if (!navigator.clipboard?.read) {
+    return { files: [], readable: false, hadItems: false };
+  }
   try {
     const items = await navigator.clipboard.read();
     const files: File[] = [];
@@ -218,8 +227,17 @@ export async function readClipboardImages(): Promise<File[]> {
         files.push(file);
       }
     }
-    return files;
-  } catch {
-    return [];
+    return { files, readable: true, hadItems: items.length > 0 };
+  } catch (e) {
+    console.warn('[Veron] navigator.clipboard.read failed, trying backend fallback:', e);
+    return { files: [], readable: false, hadItems: false };
   }
+}
+
+/**
+ * Reads image files from navigator.clipboard API if available
+ */
+export async function readClipboardImages(): Promise<File[]> {
+  const { files } = await readClipboardImagesDetailed();
+  return files;
 }

@@ -511,7 +511,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let app_url = format!("http://localhost:{}", port);
-    let mut webview_builder = WebViewBuilder::new().with_url(&app_url);
+    let mut webview_builder = WebViewBuilder::new()
+        .with_url(&app_url)
+        .with_clipboard(true);
     if !auth_token.is_empty() {
         // Serialise the token as a JSON string literal and strictly scope
         // injection to our own local Veron origin so external navigation can

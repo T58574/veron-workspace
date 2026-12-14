@@ -91,6 +91,37 @@ export async function readFromGlobalClipboard(): Promise<string> {
   return '';
 }
 
+export async function readImageFromGlobalClipboard(): Promise<File | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `${API_BASE}/api/clipboard/image`,
+      {
+        headers: getHeaders(),
+      },
+      8000
+    );
+    if (res.status === 204 || !res.ok) {
+      return null;
+    }
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) {
+      return null;
+    }
+    const contentType = (res.headers.get('content-type') || blob.type || 'image/png').split(';')[0].trim();
+    const ext = contentType.includes('webp')
+      ? 'webp'
+      : contentType.includes('jpeg') || contentType.includes('jpg')
+        ? 'jpg'
+        : contentType.includes('bmp')
+          ? 'bmp'
+          : 'png';
+    return new File([blob], `screenshot_${Date.now()}.${ext}`, { type: contentType });
+  } catch (e) {
+    console.warn('[Veron] Backend GET /api/clipboard/image failed:', e);
+    return null;
+  }
+}
+
 export async function fetchSystemInfo(): Promise<SystemInfo> {
   return apiJson('/api/system', { errorMessage: 'Failed to fetch system info' });
 }
