@@ -20,6 +20,9 @@
 
 ---
 
+<img width="1708" height="1025" alt="изображение" src="https://github.com/user-attachments/assets/2780daf1-a456-472b-9447-13f907c80c2c" />
+
+
 ## Why Veron
 
 Running several CLI coding agents, local dev servers, and remote SSH sessions usually turns into a pile of disconnected windows and browser tabs. Veron puts the whole workflow into a single local binary (Rust + Tao/Wry WebView2 + React):
