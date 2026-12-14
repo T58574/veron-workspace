@@ -151,36 +151,67 @@ export async function deleteServerFsItem(path: string, serverId?: string): Promi
 }
 
 // ============================================================================
-// veron-bridge Status & One-Click Bootstrap Endpoints
+// veron-bridge Status, Bootstrap, Restart & Logs Endpoints
 // ============================================================================
+
+export interface BridgeEnvSummary {
+  has_bot_token: boolean;
+  has_groq_key: boolean;
+  allowed_user_ids: string;
+  owner_chat_id: string;
+  agy_timeout_seconds: number | null;
+}
+
+export type BridgeBinarySource = 'bundled' | 'cached' | 'local' | 'github' | string;
 
 export interface ServerBridgeStatus {
   server_id: string;
   installed: boolean;
+  mind_installed: boolean;
   version: string | null;
   env_exists: boolean;
+  env_summary: BridgeEnvSummary;
   service_active: string;
   service_enabled: boolean;
   local_binary_available: boolean;
   local_binary_size: number | null;
+  binary_source: BridgeBinarySource;
+  release_tag: string;
+  github_download_available: boolean;
 }
 
 export interface InstallBridgePayload {
   telegram_bot_token?: string;
   allowed_user_ids?: string;
   owner_chat_id?: string;
+  groq_api_key?: string;
+  agy_timeout_seconds?: number;
   start_service?: boolean;
   pin_configs?: boolean;
+  force_download?: boolean;
 }
 
 export interface InstallBridgeResponse {
   success: boolean;
   version: string | null;
+  mind_installed: boolean;
+  binary_source: BridgeBinarySource;
   service_active: string;
   env_path: string;
   service_path: string;
   pinned_config_id: string | null;
   message: string;
+}
+
+export interface RestartBridgeResponse {
+  success: boolean;
+  service_active: string;
+  message: string;
+}
+
+export interface BridgeLogsResponse {
+  service_active: string;
+  logs: string;
 }
 
 export async function fetchServerBridgeStatus(serverId: string): Promise<ServerBridgeStatus> {
@@ -197,7 +228,22 @@ export async function installServerBridge(
   return apiJson(`/api/servers/${encodeURIComponent(serverId)}/bridge/install`, {
     method: 'POST',
     body: payload,
-    timeoutMs: 60000,
+    timeoutMs: 120000,
     errorMessage: 'Failed to install veron-bridge on server',
+  });
+}
+
+export async function restartServerBridge(serverId: string): Promise<RestartBridgeResponse> {
+  return apiJson(`/api/servers/${encodeURIComponent(serverId)}/bridge/restart`, {
+    method: 'POST',
+    timeoutMs: 30000,
+    errorMessage: 'Failed to restart veron-bridge service',
+  });
+}
+
+export async function fetchServerBridgeLogs(serverId: string): Promise<BridgeLogsResponse> {
+  return apiJson(`/api/servers/${encodeURIComponent(serverId)}/bridge/logs`, {
+    timeoutMs: 25000,
+    errorMessage: 'Failed to fetch veron-bridge logs',
   });
 }

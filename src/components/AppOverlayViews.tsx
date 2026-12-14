@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback } from 'react';
 import { AppView } from './AppRail';
+import type { SettingsTabId } from './settings/SettingsNav';
 import { CapturesInfo, CapturePathFormat, SystemInfo, Workspace } from '../types';
 import { SavedCustomTheme, ThemeSettings, VeronTheme } from '../services/theme';
 import {
@@ -54,6 +55,8 @@ export interface AppOverlayViewsProps {
   workspaces: Workspace[];
   transferTargetWsId: string;
   activeWsId: string;
+  settingsInitialTab?: SettingsTabId | null;
+  settingsBridgeServerId?: string | null;
 }
 
 export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
@@ -83,6 +86,8 @@ export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
   workspaces,
   transferTargetWsId,
   activeWsId,
+  settingsInitialTab,
+  settingsBridgeServerId,
 }) => {
   const handleClearCaptures = async () => {
     try {
@@ -179,6 +184,9 @@ export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
           defaultCwd={defaultCwd}
           onSaveDefaultCwd={onSaveDefaultCwd}
           onToast={onToast}
+          initialTab={settingsInitialTab}
+          initialBridgeServerId={settingsBridgeServerId}
+          onOpenConfigs={() => onSelectView('configs')}
         />
       )}
 

@@ -64,6 +64,7 @@ interface TopBarProps {
   onChangeLayout: (mode: LayoutMode) => void;
   onOpenFileTransfer?: () => void;
   onSessionConnected?: (sessionId: string) => void;
+  onOpenBridgeSettings?: (serverId: string) => void;
   activeWorkspaceId?: string;
   isSettingsView?: boolean;
   onBackToTerminal?: () => void;
@@ -83,6 +84,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeLayout,
   onOpenFileTransfer,
   onSessionConnected,
+  onOpenBridgeSettings,
   activeWorkspaceId,
   isSettingsView = false,
   onBackToTerminal,
@@ -230,6 +232,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               onSessionConnected={(sessionId) => {
                 handleCloseServers();
                 onSessionConnected?.(sessionId);
+              }}
+              onOpenBridgeSettings={(serverId) => {
+                handleCloseServers();
+                onOpenBridgeSettings?.(serverId);
               }}
             />
           )}

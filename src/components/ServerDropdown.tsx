@@ -15,15 +15,11 @@ import {
   Hash,
   X,
   Cpu,
-  CheckCircle2,
 } from 'lucide-react';
 import { RemoteServer } from '../types';
 import {
   connectServer,
   setupServerKey,
-  fetchServerBridgeStatus,
-  installServerBridge,
-  ServerBridgeStatus,
   DEFAULT_PORT,
   DEFAULT_SSH_PORT,
 } from '../services/api';
@@ -36,6 +32,7 @@ interface ServerDropdownProps {
   onClose: () => void;
   activeWorkspaceId: string;
   onSessionConnected?: (sessionId: string) => void;
+  onOpenBridgeSettings?: (serverId: string) => void;
 }
 
 export const ServerDropdown: React.FC<ServerDropdownProps> = ({
@@ -43,6 +40,7 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
   onClose,
   activeWorkspaceId,
   onSessionConnected,
+  onOpenBridgeSettings,
 }) => {
   const { t } = useI18n();
   const servers = useServers();
@@ -54,17 +52,6 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
   // Form view state inside popover
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingServer, setEditingServer] = useState<RemoteServer | null>(null);
-
-  // Bridge bootstrap view state inside popover
-  const [bridgeServer, setBridgeServer] = useState<RemoteServer | null>(null);
-  const [bridgeStatus, setBridgeStatus] = useState<ServerBridgeStatus | null>(null);
-  const [bridgeLoading, setBridgeLoading] = useState(false);
-  const [bridgeInstalling, setBridgeInstalling] = useState(false);
-  const [bridgeMessage, setBridgeMessage] = useState<string | null>(null);
-  const [bridgeBotToken, setBridgeBotToken] = useState('');
-  const [bridgeAllowedIds, setBridgeAllowedIds] = useState('');
-  const [bridgeOwnerChat, setBridgeOwnerChat] = useState('');
-  const [bridgePinEnv, setBridgePinEnv] = useState(true);
 
   // Form fields
   const [formName, setFormName] = useState('');
@@ -92,9 +79,6 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
       reloadServers();
       setIsFormOpen(false);
       setEditingServer(null);
-      setBridgeServer(null);
-      setBridgeStatus(null);
-      setBridgeMessage(null);
     }
   }, [isOpen, reloadServers]);
 
@@ -120,9 +104,7 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (bridgeServer) {
-          setBridgeServer(null);
-        } else if (isFormOpen) {
+        if (isFormOpen) {
           setIsFormOpen(false);
         } else {
           onClose();
@@ -131,7 +113,7 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isFormOpen, bridgeServer, onClose]);
+  }, [isOpen, isFormOpen, onClose]);
 
   const handleOpenAddForm = () => {
     setEditingServer(null);
@@ -241,49 +223,9 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
     }
   };
 
-  const handleOpenBridge = async (srv: RemoteServer) => {
-    setBridgeServer(srv);
-    setBridgeStatus(null);
-    setBridgeMessage(null);
-    setBridgeBotToken('');
-    setBridgeAllowedIds('');
-    setBridgeOwnerChat('');
-    setBridgePinEnv(true);
-    setError(null);
-    setBridgeLoading(true);
-    try {
-      const st = await fetchServerBridgeStatus(srv.id);
-      setBridgeStatus(st);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to inspect veron-bridge');
-    } finally {
-      setBridgeLoading(false);
-    }
-  };
-
-  const handleInstallBridge = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bridgeServer || bridgeInstalling) return;
-    setBridgeInstalling(true);
-    setError(null);
-    setBridgeMessage(null);
-    try {
-      const res = await installServerBridge(bridgeServer.id, {
-        telegram_bot_token: bridgeBotToken.trim() || undefined,
-        allowed_user_ids: bridgeAllowedIds.trim() || undefined,
-        owner_chat_id: bridgeOwnerChat.trim() || undefined,
-        start_service: true,
-        pin_configs: bridgePinEnv,
-      });
-      setBridgeMessage(res.message);
-      setBridgeBotToken('');
-      const st = await fetchServerBridgeStatus(bridgeServer.id);
-      setBridgeStatus(st);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to install veron-bridge');
-    } finally {
-      setBridgeInstalling(false);
-    }
+  const handleOpenBridge = (srv: RemoteServer) => {
+    onClose();
+    onOpenBridgeSettings?.(srv.id);
   };
 
   if (!isOpen) return null;
@@ -298,15 +240,13 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <Server className="w-3.5 h-3.5 text-accent shrink-0" />
           <span className="text-[11px] font-semibold tracking-wider uppercase font-mono text-veron-text truncate">
-            {bridgeServer
-              ? `${t.servers.bridgeTitle} · ${bridgeServer.name}`
-              : isFormOpen
+            {isFormOpen
               ? editingServer
                 ? t.servers.editServerTitle
                 : t.servers.newServerTitle
               : t.servers.title}
           </span>
-          {!isFormOpen && !bridgeServer && (
+          {!isFormOpen && (
             <span className="text-[10px] font-mono text-veron-muted">
               ({servers.length})
             </span>
@@ -314,7 +254,7 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
         </div>
 
         <div className="flex items-center gap-1">
-          {!isFormOpen && !bridgeServer && (
+          {!isFormOpen && (
             <button
               type="button"
               onClick={reloadServers}
@@ -345,136 +285,7 @@ export const ServerDropdown: React.FC<ServerDropdownProps> = ({
       )}
 
       {/* Main Body */}
-      {bridgeServer ? (
-        <form onSubmit={handleInstallBridge} className="p-3.5 space-y-3">
-          {bridgeLoading ? (
-            <div className="py-6 flex flex-col items-center justify-center gap-2 text-xs text-veron-muted">
-              <RefreshCw className="w-4 h-4 animate-spin text-accent" />
-              <span>{t.servers.bridgeChecking}</span>
-            </div>
-          ) : (
-            <>
-              <div className="p-2.5 rounded-xl bg-veron-card border border-veron-border space-y-1.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-veron-muted">veron-bridge</span>
-                  <span
-                    className={`font-mono text-[11px] px-2 py-0.5 rounded-md ${
-                      bridgeStatus?.installed
-                        ? 'bg-veron-success/15 text-veron-success'
-                        : 'bg-veron-control text-veron-muted'
-                    }`}
-                  >
-                    {bridgeStatus?.installed
-                      ? bridgeStatus.version || t.servers.bridgeInstalled
-                      : t.servers.bridgeNotInstalled}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-veron-muted">{t.servers.bridgeServiceLabel}</span>
-                  <span className="font-mono text-[11px] text-veron-text">
-                    {bridgeStatus?.service_active || 'unknown'}
-                  </span>
-                </div>
-              </div>
-
-              {bridgeStatus && !bridgeStatus.local_binary_available && (
-                <div className="p-2.5 rounded-xl bg-veron-warning/10 border border-veron-warning/30 text-[11px] text-veron-warning">
-                  {t.servers.bridgeBinaryMissing}
-                </div>
-              )}
-
-              {bridgeMessage && (
-                <div className="p-2.5 rounded-xl bg-veron-success/10 border border-veron-success/30 flex items-center gap-2 text-[11px] text-veron-success">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{bridgeMessage}</span>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <div>
-                  <label className="block text-[11px] font-medium text-veron-text mb-1">
-                    {t.servers.bridgeTokenLabel}
-                  </label>
-                  <input
-                    type="password"
-                    value={bridgeBotToken}
-                    onChange={(e) => setBridgeBotToken(e.target.value)}
-                    placeholder="123456:ABC-DEF..."
-                    className="w-full px-3 py-1.5 bg-veron-bg border border-veron-border rounded-xl text-xs text-veron-text placeholder-veron-muted focus:outline-none focus:border-accent font-mono"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-medium text-veron-text mb-1">
-                      {t.servers.bridgeAllowedIdsLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={bridgeAllowedIds}
-                      onChange={(e) => setBridgeAllowedIds(e.target.value)}
-                      placeholder="123456789"
-                      className="w-full px-3 py-1.5 bg-veron-bg border border-veron-border rounded-xl text-xs text-veron-text placeholder-veron-muted focus:outline-none focus:border-accent font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-veron-text mb-1">
-                      {t.servers.bridgeOwnerChatLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={bridgeOwnerChat}
-                      onChange={(e) => setBridgeOwnerChat(e.target.value)}
-                      placeholder="123456789"
-                      className="w-full px-3 py-1.5 bg-veron-bg border border-veron-border rounded-xl text-xs text-veron-text placeholder-veron-muted focus:outline-none focus:border-accent font-mono"
-                    />
-                  </div>
-                </div>
-                <p className="text-[10px] text-veron-muted">{t.servers.bridgeKeepExistingHint}</p>
-
-                <label className="flex items-center gap-2 cursor-pointer text-[11px] text-veron-muted pt-0.5">
-                  <input
-                    type="checkbox"
-                    checked={bridgePinEnv}
-                    onChange={(e) => setBridgePinEnv(e.target.checked)}
-                    className="accent-accent"
-                  />
-                  <span>{t.servers.bridgePinEnvLabel}</span>
-                </label>
-              </div>
-            </>
-          )}
-
-          <div className="flex items-center justify-between pt-2 border-t border-veron-borderSubtle">
-            <button
-              type="button"
-              onClick={() => {
-                setBridgeServer(null);
-                setError(null);
-              }}
-              className="h-7 px-2.5 rounded-xl bg-veron-control hover:bg-veron-controlHover border border-veron-border text-xs text-veron-muted hover:text-veron-text flex items-center gap-1 transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{t.servers.back}</span>
-            </button>
-
-            <button
-              type="submit"
-              disabled={bridgeLoading || bridgeInstalling || (bridgeStatus !== null && !bridgeStatus.local_binary_available)}
-              className="h-7 px-3 rounded-xl bg-accent hover:brightness-110 text-accent-fg font-semibold text-xs flex items-center gap-1.5 transition-all press-scale disabled:opacity-50"
-            >
-              <Cpu className={`w-3.5 h-3.5 ${bridgeInstalling ? 'animate-spin' : ''}`} />
-              <span>
-                {bridgeInstalling
-                  ? t.servers.bridgeInstalling
-                  : bridgeStatus?.installed
-                  ? t.servers.bridgeUpdateBtn
-                  : t.servers.bridgeInstallBtn}
-              </span>
-            </button>
-          </div>
-        </form>
-      ) : isFormOpen ? (
+      {isFormOpen ? (
         /* Streamlined Add/Edit Form */
         <form onSubmit={handleSaveForm} className="p-3.5 space-y-3">
           <div>

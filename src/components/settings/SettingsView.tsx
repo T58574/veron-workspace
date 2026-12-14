@@ -6,6 +6,7 @@ import { TerminalSection } from './sections/TerminalSection';
 import { CapturesSection } from './sections/CapturesSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
 import { BrowserSection } from './sections/BrowserSection';
+import { BridgeSection } from './sections/BridgeSection';
 import { CapturesInfo, CapturePathFormat } from '../../types';
 import { VeronTheme, ThemeSettings, SavedCustomTheme } from '../../services/theme';
 import { PREFERENCE_KEYS, readString, writeString } from '../../services/preferences';
@@ -37,7 +38,20 @@ export interface SettingsViewProps {
   defaultCwd?: string;
   onSaveDefaultCwd?: (newCwd: string) => Promise<void>;
   onToast?: (message: string) => void;
+  initialTab?: SettingsTabId | null;
+  initialBridgeServerId?: string | null;
+  onOpenConfigs?: () => void;
 }
+
+const VALID_TABS = new Set<SettingsTabId>([
+  'general',
+  'appearance',
+  'terminal',
+  'captures',
+  'shortcuts',
+  'browser',
+  'bridge',
+]);
 
 const SEARCH_KEYWORD_MAP: { tab: SettingsTabId; terms: string[] }[] = [
   { tab: 'general', terms: ['lang', 'язык', 'cwd', 'папк'] },
@@ -46,6 +60,7 @@ const SEARCH_KEYWORD_MAP: { tab: SettingsTabId; terms: string[] }[] = [
   { tab: 'captures', terms: ['captur', 'screen', 'скрин', 'сним', 'clean', 'очист'] },
   { tab: 'shortcuts', terms: ['short', 'key', 'клавиш', 'горяч', 'alt', 'ctrl'] },
   { tab: 'browser', terms: ['browser', 'браузер', 'url', 'ссылк', 'веб', 'web', 'socks', 'proxy', 'прокси', 'cookie', 'кэш'] },
+  { tab: 'bridge', terms: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'groq', 'mind'] },
 ];
 
 const SectionHeader: React.FC<{ title: string; subtitle?: string }> = ({ title, subtitle }) => (
@@ -76,16 +91,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   defaultCwd,
   onSaveDefaultCwd,
   onToast,
+  initialTab,
+  initialBridgeServerId,
+  onOpenConfigs,
 }) => {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
+    if (initialTab && VALID_TABS.has(initialTab)) return initialTab;
     const saved = readString(PREFERENCE_KEYS.settingsTab) as SettingsTabId;
-    const validTabs: SettingsTabId[] = [
-      'general', 'appearance', 'terminal', 'captures', 'shortcuts', 'browser'
-    ];
-    if (saved && validTabs.includes(saved)) return saved;
+    if (saved && VALID_TABS.has(saved)) return saved;
     return 'general';
   });
+
+  useEffect(() => {
+    if (initialTab && VALID_TABS.has(initialTab)) {
+      writeString(PREFERENCE_KEYS.settingsTab, initialTab);
+    }
+  }, [initialTab]);
 
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -219,6 +241,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
 
             {activeTab === 'browser' && <BrowserSection onToast={onToast} />}
+
+            {activeTab === 'bridge' && (
+              <div className="space-y-6">
+                <SectionHeader title={t.settings.bridge.title} subtitle={t.settings.bridge.subtitle} />
+                <BridgeSection
+                  initialServerId={initialBridgeServerId}
+                  onOpenConfigs={onOpenConfigs}
+                  onToast={onToast}
+                />
+              </div>
+            )}
             </div>
           </main>
         </div>

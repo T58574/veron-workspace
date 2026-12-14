@@ -6,6 +6,7 @@ import {
   HardDrive,
   Keyboard,
   Compass,
+  Send,
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
@@ -15,7 +16,8 @@ export type SettingsTabId =
   | 'terminal'
   | 'captures'
   | 'shortcuts'
-  | 'browser';
+  | 'browser'
+  | 'bridge';
 
 interface SettingsNavProps {
   activeTab: SettingsTabId;
@@ -73,6 +75,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       label: t.settings.nav.browser,
       icon: <Compass className="w-4 h-4" />,
       keywords: ['browser', 'браузер', 'url', 'ссылки', 'web', 'интернет', 'socks5', 'proxy', 'прокси', 'cookie', 'кэш'],
+    },
+    {
+      id: 'bridge',
+      label: t.settings.nav.bridge,
+      icon: <Send className="w-4 h-4" />,
+      keywords: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'groq', 'mind'],
     },
   ];
 

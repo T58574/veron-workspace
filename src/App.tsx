@@ -8,6 +8,7 @@ import { DragGhostOverlay } from './components/DragGhostOverlay';
 import { AppOverlayViews } from './components/AppOverlayViews';
 import { MobileView } from './components/MobileView';
 import { AppRail, AppView } from './components/AppRail';
+import type { SettingsTabId } from './components/settings/SettingsNav';
 import { GridLayout } from './components/GridLayout';
 import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { useThemeSettings } from './hooks/useThemeSettings';
@@ -28,6 +29,8 @@ export const App: React.FC = () => {
   const [maximizedPaneIndex, setMaximizedPaneIndex] = useState<number | null>(null);
   const [isRemoteModalOpen, setIsRemoteModalOpen] = useState(false);
   const [activeView, setActiveView] = useState<AppView>('terminals');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId | null>(null);
+  const [settingsBridgeServerId, setSettingsBridgeServerId] = useState<string | null>(null);
   const [isFileTransferModalOpen, setIsFileTransferModalOpen] = useState(false);
   const [transferTargetWsId, setTransferTargetWsId] = useState<string>('');
   const [isServerDropdownOpen, setIsServerDropdownOpen] = useState(false);
@@ -291,6 +294,11 @@ export const App: React.FC = () => {
           onToggleServerDropdown={() => setIsServerDropdownOpen((prev) => !prev)}
           onCloseServerDropdown={() => setIsServerDropdownOpen(false)}
           onSessionConnected={handleSessionConnected}
+          onOpenBridgeSettings={(serverId) => {
+            setSettingsInitialTab('bridge');
+            setSettingsBridgeServerId(serverId);
+            setActiveView('settings');
+          }}
           activeWorkspaceId={activeWsId}
           workspaces={workspaces}
           sessions={sessions}
@@ -345,8 +353,16 @@ export const App: React.FC = () => {
       {/* Full-Screen Views & Modal Overlays */}
       <AppOverlayViews
         activeView={activeView}
-        onBackToTerminal={() => setActiveView('terminals')}
-        onSelectView={setActiveView}
+        onBackToTerminal={() => {
+          setSettingsInitialTab(null);
+          setActiveView('terminals');
+        }}
+        onSelectView={(view) => {
+          if (view !== 'settings') {
+            setSettingsInitialTab(null);
+          }
+          setActiveView(view);
+        }}
         activeTheme={activeTheme}
         themeSettings={themeSettings}
         onSelectTheme={handleSelectTheme}
@@ -370,6 +386,8 @@ export const App: React.FC = () => {
         workspaces={workspaces}
         transferTargetWsId={transferTargetWsId}
         activeWsId={activeWsId}
+        settingsInitialTab={settingsInitialTab}
+        settingsBridgeServerId={settingsBridgeServerId}
       />
 
       {toast && (
