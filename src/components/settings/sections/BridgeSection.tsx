@@ -67,7 +67,7 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
   onOpenConfigs,
   onToast,
 }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const bt = t.settings.bridge;
   const servers = useServers();
 
@@ -93,6 +93,8 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
   const [groqApiKey, setGroqApiKey] = useState('');
   const [showGroqKey, setShowGroqKey] = useState(false);
   const [agyTimeout, setAgyTimeout] = useState<string>(String(DEFAULT_AGY_TIMEOUT));
+  const [botLang, setBotLang] = useState<'en' | 'ru'>(language === 'ru' ? 'ru' : 'en');
+  const [telegramTopicsEnabled, setTelegramTopicsEnabled] = useState(false);
   const [pinEnv, setPinEnv] = useState(true);
   const [forceDownload, setForceDownload] = useState(false);
 
@@ -131,6 +133,16 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
         setAllowedUserIds(res.env_summary?.allowed_user_ids || '');
         setOwnerChatId(res.env_summary?.owner_chat_id || '');
         setAgyTimeout(String(res.env_summary?.agy_timeout_seconds ?? DEFAULT_AGY_TIMEOUT));
+        setBotLang(
+          res.env_exists
+            ? res.env_summary?.bot_lang === 'ru'
+              ? 'ru'
+              : 'en'
+            : language === 'ru'
+            ? 'ru'
+            : 'en'
+        );
+        setTelegramTopicsEnabled(Boolean(res.env_summary?.telegram_topics_enabled));
       } catch (err: unknown) {
         if (reqId !== statusReqIdRef.current) return;
         setStatus(null);
@@ -142,7 +154,7 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
         }
       }
     },
-    [bt.loadStatusError]
+    [bt.loadStatusError, language]
   );
 
   useEffect(() => {
@@ -157,6 +169,16 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
         setAllowedUserIds(res.env_summary?.allowed_user_ids || '');
         setOwnerChatId(res.env_summary?.owner_chat_id || '');
         setAgyTimeout(String(res.env_summary?.agy_timeout_seconds ?? DEFAULT_AGY_TIMEOUT));
+        setBotLang(
+          res.env_exists
+            ? res.env_summary?.bot_lang === 'ru'
+              ? 'ru'
+              : 'en'
+            : language === 'ru'
+            ? 'ru'
+            : 'en'
+        );
+        setTelegramTopicsEnabled(Boolean(res.env_summary?.telegram_topics_enabled));
       })
       .catch((err: unknown) => {
         if (cancelled || reqId !== statusReqIdRef.current) return;
@@ -172,7 +194,7 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedServerId, bt.loadStatusError]);
+  }, [selectedServerId, bt.loadStatusError, language]);
 
   const handleSelectServer = (serverId: string) => {
     setManualServerId(serverId);
@@ -228,6 +250,8 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
         owner_chat_id: ownerChatId.trim() || undefined,
         groq_api_key: groqApiKey.trim() || undefined,
         agy_timeout_seconds: parsedTimeout,
+        bot_lang: botLang,
+        telegram_topics_enabled: telegramTopicsEnabled,
         start_service: true,
         pin_configs: pinEnv,
         force_download: forceDownload || undefined,
@@ -621,6 +645,53 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
                       className="w-full px-3 py-2 bg-veron-bg border border-veron-border rounded-xl text-xs text-veron-text placeholder-veron-muted focus:outline-none focus:border-accent font-mono transition-colors"
                     />
                     <p className="text-[11px] text-veron-muted mt-1">{bt.timeoutHint}</p>
+                  </div>
+                </div>
+
+                {/* BOT_LANG & Telegram Topics */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <div className="text-xs font-medium text-veron-text font-mono mb-1.5">
+                      {bt.botLangLabel}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setBotLang('en')}
+                        className={`h-9 px-3 rounded-xl text-xs font-medium border transition-colors press-scale ${
+                          botLang === 'en'
+                            ? 'bg-accent/15 text-accent border-accent/40 font-semibold'
+                            : 'bg-veron-bg text-veron-muted hover:text-veron-text border-veron-border hover:bg-veron-control'
+                        }`}
+                      >
+                        {bt.botLangEn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBotLang('ru')}
+                        className={`h-9 px-3 rounded-xl text-xs font-medium border transition-colors press-scale ${
+                          botLang === 'ru'
+                            ? 'bg-accent/15 text-accent border-accent/40 font-semibold'
+                            : 'bg-veron-bg text-veron-muted hover:text-veron-text border-veron-border hover:bg-veron-control'
+                        }`}
+                      >
+                        {bt.botLangRu}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-veron-muted mt-1">{bt.botLangHint}</p>
+                  </div>
+
+                  <div className="flex flex-col justify-center">
+                    <label className="flex items-start gap-2 cursor-pointer text-xs text-veron-text">
+                      <input
+                        type="checkbox"
+                        checked={telegramTopicsEnabled}
+                        onChange={(e) => setTelegramTopicsEnabled(e.target.checked)}
+                        className="accent-accent mt-0.5"
+                      />
+                      <span className="font-medium leading-snug">{bt.topicsToggleLabel}</span>
+                    </label>
+                    <p className="text-[11px] text-veron-muted mt-1 pl-5">{bt.topicsToggleHint}</p>
                   </div>
                 </div>
 

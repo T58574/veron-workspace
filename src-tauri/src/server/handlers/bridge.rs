@@ -20,13 +20,35 @@ const MAX_BRIDGE_BINARY_BYTES: usize = 50 * 1024 * 1024;
 const MIN_AGY_TIMEOUT_SECS: u64 = 30;
 const MAX_AGY_TIMEOUT_SECS: u64 = 3600;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+fn default_bot_lang() -> String {
+    "en".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BridgeEnvSummary {
     pub has_bot_token: bool,
     pub has_groq_key: bool,
     pub allowed_user_ids: String,
     pub owner_chat_id: String,
     pub agy_timeout_seconds: Option<u64>,
+    #[serde(default = "default_bot_lang")]
+    pub bot_lang: String,
+    #[serde(default)]
+    pub telegram_topics_enabled: bool,
+}
+
+impl Default for BridgeEnvSummary {
+    fn default() -> Self {
+        Self {
+            has_bot_token: false,
+            has_groq_key: false,
+            allowed_user_ids: String::new(),
+            owner_chat_id: String::new(),
+            agy_timeout_seconds: None,
+            bot_lang: default_bot_lang(),
+            telegram_topics_enabled: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +80,10 @@ pub struct InstallBridgePayload {
     pub groq_api_key: Option<String>,
     #[serde(default)]
     pub agy_timeout_seconds: Option<u64>,
+    #[serde(default)]
+    pub bot_lang: Option<String>,
+    #[serde(default)]
+    pub telegram_topics_enabled: Option<bool>,
     #[serde(default)]
     pub start_service: Option<bool>,
     #[serde(default)]
@@ -459,6 +485,8 @@ env_summary = {
     "allowed_user_ids": "",
     "owner_chat_id": "",
     "agy_timeout_seconds": None,
+    "bot_lang": "en",
+    "telegram_topics_enabled": False,
 }
 env_exists = os.path.isfile(env_path)
 if env_exists:
@@ -484,6 +512,15 @@ if env_exists:
                         env_summary['agy_timeout_seconds'] = int(v)
                     except ValueError:
                         pass
+                elif k == 'BOT_LANG':
+                    lv = v.lower()
+                    if lv in ('ru', 'rus', 'russian'):
+                        env_summary['bot_lang'] = 'ru'
+                    elif lv in ('en', 'eng', 'english'):
+                        env_summary['bot_lang'] = 'en'
+                elif k == 'TELEGRAM_TOPICS_ENABLED':
+                    lv = v.lower()
+                    env_summary['telegram_topics_enabled'] = lv in ('1', 'true', 'yes', 'on')
     except Exception:
         pass
 
@@ -589,6 +626,30 @@ fn deploy_remote_bridge(
             serde_json::Value::String(timeout.to_string()),
         );
     }
+    if let Some(ref raw_lang) = payload.bot_lang {
+        let normalized = raw_lang.trim().to_ascii_lowercase();
+        if !normalized.is_empty() {
+            let code = match normalized.as_str() {
+                "en" | "english" => "en",
+                "ru" | "russian" => "ru",
+                _ => {
+                    return Err(VeronError::bad_request(
+                        "BOT_LANG must be 'en' or 'ru'",
+                    ));
+                }
+            };
+            env_updates.insert(
+                "BOT_LANG".to_string(),
+                serde_json::Value::String(code.to_string()),
+            );
+        }
+    }
+    if let Some(topics_enabled) = payload.telegram_topics_enabled {
+        env_updates.insert(
+            "TELEGRAM_TOPICS_ENABLED".to_string(),
+            serde_json::Value::String(if topics_enabled { "true" } else { "false" }.to_string()),
+        );
+    }
 
     let mind_b64 = bundle
         .mind_bytes
@@ -656,6 +717,8 @@ if not existing_lines:
         'TELEGRAM_BOT_TOKEN=',
         'ALLOWED_USER_IDS=',
         'OWNER_CHAT_ID=',
+        'BOT_LANG=en',
+        'TELEGRAM_TOPICS_ENABLED=false',
         'AGY_TIMEOUT_SECONDS=600',
         'VERON_HOST=127.0.0.1',
         'VERON_PORT=4567',

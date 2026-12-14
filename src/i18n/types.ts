@@ -325,6 +325,12 @@ export interface Translations {
       ownerChatLabel: string;
       timeoutLabel: string;
       timeoutHint: string;
+      botLangLabel: string;
+      botLangHint: string;
+      botLangEn: string;
+      botLangRu: string;
+      topicsToggleLabel: string;
+      topicsToggleHint: string;
       configuredBadge: string;
       keepExistingHint: string;
       pinEnvLabel: string;

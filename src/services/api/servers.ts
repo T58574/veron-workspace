@@ -160,6 +160,8 @@ export interface BridgeEnvSummary {
   allowed_user_ids: string;
   owner_chat_id: string;
   agy_timeout_seconds: number | null;
+  bot_lang: string;
+  telegram_topics_enabled: boolean;
 }
 
 export type BridgeBinarySource = 'bundled' | 'cached' | 'local' | 'github' | string;
@@ -186,6 +188,8 @@ export interface InstallBridgePayload {
   owner_chat_id?: string;
   groq_api_key?: string;
   agy_timeout_seconds?: number;
+  bot_lang?: 'en' | 'ru';
+  telegram_topics_enabled?: boolean;
   start_service?: boolean;
   pin_configs?: boolean;
   force_download?: boolean;
