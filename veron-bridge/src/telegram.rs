@@ -358,6 +358,14 @@ impl TelegramClient {
     }
 
     pub async fn set_my_commands(&self, commands: &[(&str, &str)]) {
+        self.set_my_commands_for_lang(commands, None).await;
+    }
+
+    pub async fn set_my_commands_for_lang(
+        &self,
+        commands: &[(&str, &str)],
+        language_code: Option<&str>,
+    ) {
         let list: Vec<serde_json::Value> = commands
             .iter()
             .map(|(cmd, desc)| {
@@ -367,10 +375,14 @@ impl TelegramClient {
                 })
             })
             .collect();
+        let mut payload = serde_json::json!({ "commands": list });
+        if let Some(code) = language_code {
+            payload["language_code"] = serde_json::json!(code);
+        }
         match self
             .http
             .post(self.url("setMyCommands"))
-            .json(&serde_json::json!({ "commands": list }))
+            .json(&payload)
             .send()
             .await
         {

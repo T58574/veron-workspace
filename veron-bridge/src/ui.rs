@@ -1,10 +1,11 @@
-//! Veron netrunner-styled Telegram panels and inline keyboards.
+//! Veron netrunner-styled Telegram panels and inline keyboards (EN / RU).
 //! Design principles: generous whitespace, curly-brace headers, monospace telemetry,
 //! minimal glyphs, compact top-level navigation with secondary actions nested inside.
 
 use crate::agy::{AgyModelInfo, AgyProgress};
 use crate::config::BridgeConfig;
 use crate::format::{escape_html, format_duration_short, hud_header};
+use crate::i18n::{strings, tr, BotLang};
 use crate::notes::{Note, NoteSource};
 use crate::reminders::Reminder;
 use crate::state::{ChatEngine, ChatSession, ThreadSummary, DEFAULT_THREAD};
@@ -20,6 +21,7 @@ pub const NOTES_PER_PAGE: usize = 5;
 /// Main console hub: compact telemetry + clean navigation buttons.
 #[allow(clippy::too_many_arguments)]
 pub fn render_console(
+    lang: BotLang,
     cfg: &BridgeConfig,
     st: &VeronStatus,
     sess: &ChatSession,
@@ -31,24 +33,25 @@ pub fn render_console(
     today_tokens: u64,
     daily_limit: u64,
 ) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let tunnel_dot = if st.online && st.authorized {
-        "● online"
+        s.status_online
     } else if st.online {
-        "◐ auth required"
+        s.status_auth_required
     } else {
-        "○ offline"
+        s.status_offline
     };
 
     let model = sess
         .model
         .as_deref()
         .or(cfg.agy_model.as_deref())
-        .unwrap_or("default");
+        .unwrap_or(s.default_label);
     let effort = sess.effort.as_deref().unwrap_or(&cfg.agy_effort);
     let cid: String = sess
         .thread_conversation_id(thread_key)
-        .map(|s| s.chars().take(8).collect())
-        .unwrap_or_else(|| "new".to_string());
+        .map(|v| v.chars().take(8).collect())
+        .unwrap_or_else(|| s.new_label.to_string());
     let budget_tag = if daily_limit > 0 {
         format!(
             "{} / {}",
@@ -72,7 +75,7 @@ pub fn render_console(
     };
 
     let mut lines = vec![
-        hud_header("console"),
+        hud_header(tr(lang, "console", "консоль")),
         String::new(),
         format!(
             "<code>tunnel  </code> {}  <code>{}:{}</code>  ({})",
@@ -96,8 +99,8 @@ pub fn render_console(
             escape_html(&budget_tag)
         ),
         format!(
-            "<code>queue   </code> <code>{}</code> reminders · <code>{}</code> notes",
-            reminders_count, notes_count
+            "<code>queue   </code> <code>{}</code> {} · <code>{}</code> {}",
+            reminders_count, s.reminders_word, notes_count, s.notes_word
         ),
         format!(
             "<code>uptime  </code> <code>{}</code> · v{}",
@@ -109,42 +112,87 @@ pub fn render_console(
     if let Some(ref err) = st.error {
         let short_err: String = err.chars().take(120).collect();
         lines.push(String::new());
-        lines.push(format!("<i>note: {}</i>", escape_html(&short_err)));
+        lines.push(format!("<i>{}: {}</i>", s.note_prefix, escape_html(&short_err)));
     }
 
     let kb = InlineKeyboard::new(vec![
         vec![
-            InlineButton::new("{ agent }", "nav:agent"),
-            InlineButton::new("{ pc }", "nav:pc"),
-            InlineButton::new("{ notes }", "nav:notes"),
+            InlineButton::new(s.btn_agent, "nav:agent"),
+            InlineButton::new(s.btn_pc, "nav:pc"),
+            InlineButton::new(s.btn_notes, "nav:notes"),
         ],
         vec![
-            InlineButton::new("{ limits }", "nav:limits"),
-            InlineButton::new("{ queue }", "nav:queue"),
-            InlineButton::new("↻ sync", "nav:console"),
+            InlineButton::new(s.btn_limits, "nav:limits"),
+            InlineButton::new(s.btn_queue, "nav:queue"),
+            InlineButton::new(s.btn_sync, "nav:console"),
         ],
     ]);
 
     (lines.join("\n"), kb)
 }
 
-/// Agent configuration panel: effort switcher, model selector, threads, session reset.
+/// Language picker panel (`/lang`).
+pub fn render_lang_panel(lang: BotLang) -> (String, InlineKeyboard) {
+    let s = strings(lang);
+    let text = [
+        hud_header(tr(lang, "language", "язык")),
+        String::new(),
+        format!(
+            "<code>active  </code> <code>{}</code> ({})",
+            lang.label(),
+            lang.native_name()
+        ),
+        String::new(),
+        tr(
+            lang,
+            "<i>choose interface language for buttons, panels and bot replies</i>",
+            "<i>выбери язык интерфейса для кнопок, панелей и ответов бота</i>",
+        )
+        .to_string(),
+    ]
+    .join("\n");
+
+    let en_btn = if lang == BotLang::En {
+        "▸ English (EN)"
+    } else {
+        "English (EN)"
+    };
+    let ru_btn = if lang == BotLang::Ru {
+        "▸ Русский (RU)"
+    } else {
+        "Русский (RU)"
+    };
+
+    let kb = InlineKeyboard::new(vec![
+        vec![
+            InlineButton::new(en_btn, "lang:set:en"),
+            InlineButton::new(ru_btn, "lang:set:ru"),
+        ],
+        vec![InlineButton::new(s.btn_back_console, "nav:console")],
+    ]);
+
+    (text, kb)
+}
+
+/// Agent configuration panel: effort switcher, model selector, threads, language, session reset.
 pub fn render_agent(
+    lang: BotLang,
     cfg: &BridgeConfig,
     sess: &ChatSession,
     thread_key: &str,
     timeout_secs: u64,
 ) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let model = sess
         .model
         .as_deref()
         .or(cfg.agy_model.as_deref())
-        .unwrap_or("default");
+        .unwrap_or(s.default_label);
     let effort = sess.effort.as_deref().unwrap_or(&cfg.agy_effort);
     let cid: String = sess
         .thread_conversation_id(thread_key)
-        .map(|s| s.chars().take(12).collect())
-        .unwrap_or_else(|| "none".to_string());
+        .map(|v| v.chars().take(12).collect())
+        .unwrap_or_else(|| s.none_label.to_string());
 
     let groq_ready = !cfg.groq_api_key.trim().is_empty();
     let engine_desc = match sess.engine {
@@ -159,7 +207,7 @@ pub fn render_agent(
     };
 
     let text = [
-        hud_header("agent"),
+        hud_header(tr(lang, "agent", "агент")),
         String::new(),
         format!("<code>engine  </code> {}", engine_desc),
         format!("<code>model   </code> <code>{}</code>", escape_html(model)),
@@ -170,6 +218,11 @@ pub fn render_agent(
         ),
         format!("<code>session </code> <code>{}</code>", escape_html(&cid)),
         format!("<code>timeout </code> <code>{}s</code>", timeout_secs),
+        format!(
+            "<code>lang    </code> <code>{}</code> ({})",
+            lang.label(),
+            lang.native_name()
+        ),
     ]
     .join("\n");
 
@@ -183,16 +236,16 @@ pub fn render_agent(
     };
 
     let agy_label = if sess.engine == ChatEngine::Agy {
-        "▸ AGY (agent)"
+        format!("▸ {}", s.agy_btn_label)
     } else {
-        "AGY (agent)"
+        s.agy_btn_label.to_string()
     };
     let groq_label = if sess.engine == ChatEngine::Groq {
-        "▸ GROQ (fast)"
+        format!("▸ {}", s.groq_btn_label)
     } else if groq_ready {
-        "GROQ (fast)"
+        s.groq_btn_label.to_string()
     } else {
-        "GROQ (no key)"
+        s.groq_no_key_label.to_string()
     };
 
     let kb = InlineKeyboard::new(vec![
@@ -202,13 +255,14 @@ pub fn render_agent(
         ],
         vec![eff_btn("low"), eff_btn("medium"), eff_btn("high")],
         vec![
-            InlineButton::new("{ models }", "models:page:0"),
-            InlineButton::new("{ threads }", "nav:threads"),
-            InlineButton::new("{ limits }", "nav:limits"),
+            InlineButton::new(s.btn_models, "models:page:0"),
+            InlineButton::new(s.btn_threads, "nav:threads"),
+            InlineButton::new(s.btn_limits, "nav:limits"),
         ],
         vec![
-            InlineButton::new("new session", "agent:new"),
-            InlineButton::new("← console", "nav:console"),
+            InlineButton::new(s.btn_new_session, "agent:new"),
+            InlineButton::new(format!("🌐 {}", lang.label()), "lang:toggle"),
+            InlineButton::new(s.btn_back_console, "nav:console"),
         ],
     ]);
 
@@ -217,29 +271,32 @@ pub fn render_agent(
 
 /// Chat engine switcher panel (`/mode`).
 pub fn render_mode_panel(
+    lang: BotLang,
     engine: ChatEngine,
     groq_configured: bool,
     groq_model: &str,
     agy_model: &str,
     note: Option<&str>,
 ) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let groq_status = if groq_configured {
-        format!("ready · <code>{}</code>", escape_html(groq_model))
+        format!("{} · <code>{}</code>", s.mode_groq_ready, escape_html(groq_model))
     } else {
-        "not configured (set <code>GROQ_API_KEY</code>)".to_string()
+        s.mode_groq_missing.to_string()
     };
 
     let mut lines = vec![
-        hud_header("mode"),
+        hud_header(tr(lang, "mode", "режим")),
         String::new(),
         format!("<code>active  </code> <code>{}</code>", engine.label()),
         format!(
-            "<code>agy     </code> full agent · <code>{}</code>",
+            "<code>agy     </code> {} · <code>{}</code>",
+            s.mode_agy_desc,
             escape_html(agy_model)
         ),
-        format!("<code>groq    </code> fast chat · {}", groq_status),
+        format!("<code>groq    </code> {} · {}", s.mode_groq_desc, groq_status),
         String::new(),
-        "<i>files &amp; images automatically route to AGY</i>".to_string(),
+        s.mode_files_hint.to_string(),
     ];
     if let Some(n) = note {
         lines.push(String::new());
@@ -247,14 +304,14 @@ pub fn render_mode_panel(
     }
 
     let agy_btn = if engine == ChatEngine::Agy {
-        "▸ AGY (agent)"
+        format!("▸ {}", s.agy_btn_label)
     } else {
-        "AGY (agent)"
+        s.agy_btn_label.to_string()
     };
     let groq_btn = if engine == ChatEngine::Groq {
-        "▸ GROQ (fast)"
+        format!("▸ {}", s.groq_btn_label)
     } else {
-        "GROQ (fast)"
+        s.groq_btn_label.to_string()
     };
 
     let kb = InlineKeyboard::new(vec![
@@ -263,8 +320,8 @@ pub fn render_mode_panel(
             InlineButton::new(groq_btn, "mode:set:groq"),
         ],
         vec![
-            InlineButton::new("{ agent }", "nav:agent"),
-            InlineButton::new("← console", "nav:console"),
+            InlineButton::new(s.btn_agent, "nav:agent"),
+            InlineButton::new(s.btn_back_console, "nav:console"),
         ],
     ]);
 
@@ -273,24 +330,27 @@ pub fn render_mode_panel(
 
 /// Token usage, daily budget & timeout controls panel (`/limits`).
 pub fn render_limits(
+    lang: BotLang,
     usage: &DailyUsage,
     timeout_secs: u64,
     daily_limit: u64,
 ) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let limit_str = if daily_limit > 0 {
         let pct = ((usage.total_tokens as f64 / daily_limit as f64) * 100.0).round() as u64;
         format!("{} ({}%)", format_tokens(daily_limit), pct)
     } else {
-        "unlimited".to_string()
+        s.unlimited_label.to_string()
     };
 
     let mut lines = vec![
-        hud_header("limits"),
+        hud_header(tr(lang, "limits", "лимиты")),
         String::new(),
         format!(
-            "<code>date    </code> <code>{}</code>  · <code>{}</code> turns",
+            "<code>date    </code> <code>{}</code>  · <code>{}</code> {}",
             escape_html(&usage.date),
-            usage.turns
+            usage.turns,
+            s.turns_word
         ),
         format!(
             "<code>total   </code> <code>{}</code> / <code>{}</code>",
@@ -309,9 +369,10 @@ pub fn render_limits(
 
     if let Some(ref last) = usage.last_turn {
         lines.push(format!(
-            "<code>last    </code> <code>{}</code> · <code>{}</code> tok ({}s)",
+            "<code>last    </code> <code>{}</code> · <code>{}</code> {} ({}s)",
             escape_html(&last.model),
             format_tokens(last.total_tokens),
+            s.tok_word,
             last.duration_secs
         ));
     }
@@ -319,13 +380,15 @@ pub fn render_limits(
     let top = usage.top_models(5);
     if !top.is_empty() {
         lines.push(String::new());
-        lines.push("<b>models today</b>".to_string());
+        lines.push(s.models_today_title.to_string());
         for (model_name, stats) in top {
             lines.push(format!(
-                "· <code>{}</code>  <code>{}</code> turns · <code>{}</code> tok",
+                "· <code>{}</code>  <code>{}</code> {} · <code>{}</code> {}",
                 escape_html(model_name),
                 stats.turns,
+                s.turns_word,
                 format_tokens(stats.total_tokens),
+                s.tok_word,
             ));
         }
     }
@@ -363,9 +426,9 @@ pub fn render_limits(
             b_btn(5_000_000, "5M"),
         ],
         vec![
-            InlineButton::new("× reset", "limits:reset"),
-            InlineButton::new("↻ sync", "nav:limits"),
-            InlineButton::new("← console", "nav:console"),
+            InlineButton::new(s.btn_reset, "limits:reset"),
+            InlineButton::new(s.btn_sync, "nav:limits"),
+            InlineButton::new(s.btn_back_console, "nav:console"),
         ],
     ]);
 
@@ -374,17 +437,19 @@ pub fn render_limits(
 
 /// Named dialog threads & Telegram forum topic panel.
 pub fn render_threads(
+    lang: BotLang,
     active_thread: &str,
     topic_id: Option<i64>,
     threads: &[ThreadSummary],
     awaiting_name: bool,
 ) -> (String, InlineKeyboard) {
-    let mut lines = vec![hud_header("threads"), String::new()];
+    let s = strings(lang);
+    let mut lines = vec![hud_header(tr(lang, "threads", "треды")), String::new()];
 
     if let Some(tid) = topic_id {
         lines.push(format!(
-            "<code>topic   </code> <code>topic:{}</code>  (isolated)",
-            tid
+            "<code>topic   </code> <code>topic:{}</code>  ({})",
+            tid, s.isolated_tag
         ));
     }
     lines.push(format!(
@@ -404,27 +469,23 @@ pub fn render_threads(
                 let short: String = cid.chars().take(8).collect();
                 format!("<code>{}</code>", escape_html(&short))
             }
-            None => "<i>fresh</i>".to_string(),
+            None => format!("<i>{}</i>", s.fresh_label),
         };
         lines.push(format!(
-            "{} <b>{}</b>  · <code>{}</code> turns · {}",
+            "{} <b>{}</b>  · <code>{}</code> {} · {}",
             marker,
             escape_html(&t.name),
             t.turns,
+            s.turns_word,
             cid_tag
         ));
     }
 
     lines.push(String::new());
     if awaiting_name {
-        lines.push(
-            "<i>send a new thread name in your next message (e.g. dev, work)</i>".to_string(),
-        );
+        lines.push(s.threads_awaiting_hint.to_string());
     } else {
-        lines.push(
-            "<code>/threads &lt;name&gt;</code> switch/create · <code>/threads del &lt;name&gt;</code>"
-                .to_string(),
-        );
+        lines.push(s.threads_cmd_hint.to_string());
     }
 
     let mut rows: Vec<Vec<InlineButton>> = Vec::new();
@@ -445,25 +506,25 @@ pub fn render_threads(
     }
 
     let create_btn = if awaiting_name {
-        InlineButton::new("× cancel new", "thread:cancel_new")
+        InlineButton::new(s.btn_cancel_new_thread, "thread:cancel_new")
     } else {
-        InlineButton::new("+ new thread", "thread:new")
+        InlineButton::new(s.btn_new_thread, "thread:new")
     };
     rows.push(vec![
         create_btn,
-        InlineButton::new("reset active", "thread:reset"),
+        InlineButton::new(s.btn_reset_active, "thread:reset"),
     ]);
 
     if topic_id.is_none() && active_thread != DEFAULT_THREAD {
         rows.push(vec![InlineButton::new(
-            format!("× delete {}", active_thread),
+            format!("{} {}", s.btn_delete_prefix, active_thread),
             format!("thread:del:{}", active_thread),
         )]);
     }
 
     rows.push(vec![
-        InlineButton::new("← agent", "nav:agent"),
-        InlineButton::new("← console", "nav:console"),
+        InlineButton::new(s.btn_back_agent, "nav:agent"),
+        InlineButton::new(s.btn_back_console, "nav:console"),
     ]);
 
     (lines.join("\n"), InlineKeyboard::new(rows))
@@ -471,23 +532,25 @@ pub fn render_threads(
 
 /// Paginated model picker nested inside `{ agent }`.
 pub fn render_models(
+    lang: BotLang,
     models: &[AgyModelInfo],
     current_model: Option<&str>,
     page: usize,
     error: Option<&str>,
 ) -> (String, InlineKeyboard) {
-    let cur = current_model.unwrap_or("default");
+    let s = strings(lang);
+    let cur = current_model.unwrap_or(s.default_label);
 
     if let Some(err) = error {
         let text = [
-            hud_header("agent // models"),
+            hud_header(tr(lang, "agent // models", "агент // модели")),
             String::new(),
             format!("<code>error   </code> {}", escape_html(err)),
         ]
         .join("\n");
         let kb = InlineKeyboard::new(vec![vec![
-            InlineButton::new("↻ retry", "models:refresh"),
-            InlineButton::new("← agent", "nav:agent"),
+            InlineButton::new(s.btn_retry, "models:refresh"),
+            InlineButton::new(s.btn_back_agent, "nav:agent"),
         ]]);
         return (text, kb);
     }
@@ -498,14 +561,15 @@ pub fn render_models(
     let slice = &models[start..(start + MODELS_PER_PAGE).min(models.len())];
 
     let text = [
-        hud_header("agent // models"),
+        hud_header(tr(lang, "agent // models", "агент // модели")),
         String::new(),
         format!("<code>active  </code> <code>{}</code>", escape_html(cur)),
         format!(
-            "<code>page    </code> <code>{}/{}</code>  ({} available)",
+            "<code>page    </code> <code>{}/{}</code>  ({} {})",
             page + 1,
             total_pages,
-            models.len()
+            models.len(),
+            s.available_word
         ),
     ]
     .join("\n");
@@ -531,13 +595,13 @@ pub fn render_models(
     let mut nav_row = Vec::new();
     if page > 0 {
         nav_row.push(InlineButton::new(
-            "‹ prev",
+            s.btn_prev,
             format!("models:page:{}", page - 1),
         ));
     }
     if page + 1 < total_pages {
         nav_row.push(InlineButton::new(
-            "next ›",
+            s.btn_next,
             format!("models:page:{}", page + 1),
         ));
     }
@@ -546,43 +610,47 @@ pub fn render_models(
     }
 
     let def_label = if current_model.is_none() {
-        "▸ default"
+        format!("▸ {}", s.default_label)
     } else {
-        "default"
+        s.default_label.to_string()
     };
     rows.push(vec![
         InlineButton::new(def_label, "models:set:__default__"),
-        InlineButton::new("↻ sync", "models:refresh"),
+        InlineButton::new(s.btn_sync, "models:refresh"),
     ]);
-    rows.push(vec![InlineButton::new("← agent", "nav:agent")]);
+    rows.push(vec![InlineButton::new(s.btn_back_agent, "nav:agent")]);
 
     (text, InlineKeyboard::new(rows))
 }
 
 /// Veron PC dashboard panel: tunnel state, active terminal sessions, screenshot & clipboard actions.
 pub fn render_pc(
+    lang: BotLang,
     st: &VeronStatus,
     sessions: Option<&[VeronSessionInfo]>,
     extra_note: Option<&str>,
 ) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let state_str = if st.online && st.authorized {
-        "● online"
+        s.status_online
     } else if st.online {
-        "◐ unauthorized"
+        s.status_unauthorized
     } else {
-        "○ offline"
+        s.status_offline
     };
 
     let shells_line = match sessions {
         Some(list) => {
-            let alive = list.iter().filter(|s| s.is_alive).count();
+            let alive = list.iter().filter(|v| v.is_alive).count();
             if alive == list.len() {
                 format!("<code>shells  </code> <code>{}</code>", list.len())
             } else {
                 format!(
-                    "<code>shells  </code> <code>{} active / {} total</code>",
+                    "<code>shells  </code> <code>{} {} / {} {}</code>",
                     alive,
-                    list.len()
+                    s.active_total_fmt_active,
+                    list.len(),
+                    s.active_total_fmt_total
                 )
             }
         }
@@ -590,7 +658,7 @@ pub fn render_pc(
     };
 
     let mut lines = vec![
-        hud_header("pc"),
+        hud_header(tr(lang, "pc", "пк")),
         String::new(),
         format!(
             "<code>status  </code> {}  <code>{}:{}</code>",
@@ -604,25 +672,25 @@ pub fn render_pc(
     if let Some(list) = sessions {
         lines.push(String::new());
         if list.is_empty() {
-            lines.push("<i>no active terminal sessions</i>".to_string());
+            lines.push(s.no_active_sessions.to_string());
         } else {
-            for (idx, s) in list.iter().take(8).enumerate() {
-                let alive_dot = if s.is_alive { "●" } else { "○" };
-                let ssh_tag = if s.server_id.is_some() { " [ssh]" } else { "" };
-                let proc_part = if s.active_process.is_empty() {
+            for (idx, sess) in list.iter().take(8).enumerate() {
+                let alive_dot = if sess.is_alive { "●" } else { "○" };
+                let ssh_tag = if sess.server_id.is_some() { " [ssh]" } else { "" };
+                let proc_part = if sess.active_process.is_empty() {
                     String::new()
                 } else {
-                    format!(" · {}", escape_html(&s.active_process))
+                    format!(" · {}", escape_html(&sess.active_process))
                 };
-                let cwd_part = if s.cwd.is_empty() {
+                let cwd_part = if sess.cwd.is_empty() {
                     String::new()
                 } else {
-                    let chars: Vec<char> = s.cwd.chars().collect();
+                    let chars: Vec<char> = sess.cwd.chars().collect();
                     let tail: String = if chars.len() > 38 {
                         let start = chars.len() - 37;
                         format!("…{}", chars[start..].iter().collect::<String>())
                     } else {
-                        s.cwd.clone()
+                        sess.cwd.clone()
                     };
                     format!("\n  <code>{}</code>", escape_html(&tail))
                 };
@@ -630,14 +698,14 @@ pub fn render_pc(
                     "<code>{:02}</code> {} <b>{}</b>{}{}{}",
                     idx + 1,
                     alive_dot,
-                    escape_html(&s.title),
+                    escape_html(&sess.title),
                     ssh_tag,
                     proc_part,
                     cwd_part
                 ));
             }
             if list.len() > 8 {
-                lines.push(format!("<i>… +{} more sessions</i>", list.len() - 8));
+                lines.push(format!("<i>… +{} {}</i>", list.len() - 8, s.more_sessions_word));
             }
         }
     }
@@ -648,19 +716,19 @@ pub fn render_pc(
     } else if let Some(ref err) = st.error {
         let short_err: String = err.chars().take(120).collect();
         lines.push(String::new());
-        lines.push(format!("<i>note: {}</i>", escape_html(&short_err)));
+        lines.push(format!("<i>{}: {}</i>", s.note_prefix, escape_html(&short_err)));
     }
 
     let kb = InlineKeyboard::new(vec![
         vec![
-            InlineButton::new("screen", "pc:screen"),
-            InlineButton::new("sessions", "pc:sessions"),
-            InlineButton::new("read clip", "pc:clip"),
+            InlineButton::new(s.btn_screen, "pc:screen"),
+            InlineButton::new(s.btn_sessions, "pc:sessions"),
+            InlineButton::new(s.btn_read_clip, "pc:clip"),
         ],
         vec![
-            InlineButton::new("set clip", "pc:clip:set"),
-            InlineButton::new("↻ sync", "nav:pc"),
-            InlineButton::new("← console", "nav:console"),
+            InlineButton::new(s.btn_set_clip, "pc:clip:set"),
+            InlineButton::new(s.btn_sync, "nav:pc"),
+            InlineButton::new(s.btn_back_console, "nav:console"),
         ],
     ]);
 
@@ -671,24 +739,28 @@ const CLIPBOARD_PREVIEW_CHARS: usize = 2500;
 
 /// Windows PC clipboard panel for `/clip` and PC dashboard clipboard actions.
 pub fn render_clipboard(
+    lang: BotLang,
     text: Option<&str>,
     status_note: Option<&str>,
     awaiting_write: bool,
 ) -> (String, InlineKeyboard) {
-    let mut lines = vec![hud_header("clip"), String::new()];
+    let s = strings(lang);
+    let mut lines = vec![hud_header(tr(lang, "clip", "буфер")), String::new()];
 
     if let Some(content) = text {
         let trimmed = content.trim();
         if trimmed.is_empty() {
-            lines.push("<i>clipboard is empty</i>".to_string());
+            lines.push(s.clip_empty.to_string());
         } else {
             let total_chars = content.chars().count();
             if total_chars > CLIPBOARD_PREVIEW_CHARS {
                 let snippet: String = content.chars().take(CLIPBOARD_PREVIEW_CHARS).collect();
                 lines.push(format!(
-                    "<blockquote expandable>{}</blockquote>\n<i>… truncated ({} chars total)</i>",
+                    "<blockquote expandable>{}</blockquote>\n<i>… {} ({} {})</i>",
                     escape_html(&snippet),
-                    total_chars
+                    s.clip_truncated_word,
+                    total_chars,
+                    s.clip_chars_total_word
                 ));
             } else {
                 lines.push(format!(
@@ -708,28 +780,28 @@ pub fn render_clipboard(
 
     lines.push(String::new());
     if awaiting_write {
-        lines.push("<i>send text in your next message to copy to pc clipboard…</i>".to_string());
+        lines.push(s.clip_awaiting_hint.to_string());
     } else {
-        lines.push("<code>/clip text to copy</code>".to_string());
+        lines.push(s.clip_cmd_hint.to_string());
     }
 
     let row1 = if awaiting_write {
         vec![
-            InlineButton::new("↻ read", "clip:read"),
-            InlineButton::new("× cancel", "clip:cancel"),
+            InlineButton::new(s.btn_read_clip_icon, "clip:read"),
+            InlineButton::new(s.btn_cancel, "clip:cancel"),
         ]
     } else {
         vec![
-            InlineButton::new("↻ read", "clip:read"),
-            InlineButton::new("✎ set clip", "clip:set"),
+            InlineButton::new(s.btn_read_clip_icon, "clip:read"),
+            InlineButton::new(s.btn_set_clip_icon, "clip:set"),
         ]
     };
 
     let kb = InlineKeyboard::new(vec![
         row1,
         vec![
-            InlineButton::new("← pc", "nav:pc"),
-            InlineButton::new("← console", "nav:console"),
+            InlineButton::new(s.btn_back_pc, "nav:pc"),
+            InlineButton::new(s.btn_back_console, "nav:console"),
         ],
     ]);
 
@@ -737,14 +809,15 @@ pub fn render_clipboard(
 }
 
 /// Reminders queue panel with quick per-item cancellation.
-pub fn render_queue(items: &[Reminder]) -> (String, InlineKeyboard) {
-    let mut lines = vec![hud_header("queue"), String::new()];
+pub fn render_queue(lang: BotLang, items: &[Reminder]) -> (String, InlineKeyboard) {
+    let s = strings(lang);
+    let mut lines = vec![hud_header(tr(lang, "queue", "очередь")), String::new()];
 
     let mut rows: Vec<Vec<InlineButton>> = Vec::new();
     if items.is_empty() {
-        lines.push("<i>queue is empty</i>".to_string());
+        lines.push(s.queue_empty.to_string());
         lines.push(String::new());
-        lines.push("<code>/remind 30m check build</code>".to_string());
+        lines.push(s.remind_cmd_example.to_string());
     } else {
         let mut del_row: Vec<InlineButton> = Vec::new();
         for (idx, r) in items.iter().take(8).enumerate() {
@@ -770,30 +843,35 @@ pub fn render_queue(items: &[Reminder]) -> (String, InlineKeyboard) {
             rows.push(del_row);
         }
         lines.push(String::new());
-        lines.push("<code>/remind 30m check build</code>".to_string());
+        lines.push(s.remind_cmd_example.to_string());
     }
 
     rows.push(vec![
-        InlineButton::new("↻ sync", "nav:queue"),
-        InlineButton::new("← console", "nav:console"),
+        InlineButton::new(s.btn_sync, "nav:queue"),
+        InlineButton::new(s.btn_back_console, "nav:console"),
     ]);
 
     (lines.join("\n"), InlineKeyboard::new(rows))
 }
 
-/// Fired reminder notification with inline snooze buttons (`+15m`, `+1h`, `Завтра 10:00`) and dismiss.
-pub fn render_fired_reminder(rem: &Reminder) -> (String, InlineKeyboard) {
+/// Fired reminder notification with inline snooze buttons (`+15m`, `+1h`, `Tomorrow 10:00`) and dismiss.
+pub fn render_fired_reminder(lang: BotLang, rem: &Reminder) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let short_id: String = rem.id.chars().take(12).collect();
-    let html = format!("{}\n\n{}", hud_header("reminder"), escape_html(&rem.text));
+    let html = format!(
+        "{}\n\n{}",
+        hud_header(tr(lang, "reminder", "напоминание")),
+        escape_html(&rem.text)
+    );
     let kb = InlineKeyboard::new(vec![
         vec![
-            InlineButton::new("⏰ +15m", format!("rem:snooze:15m:{}", short_id)),
-            InlineButton::new("⏰ +1h", format!("rem:snooze:1h:{}", short_id)),
-            InlineButton::new("🌅 Завтра 10:00", format!("rem:snooze:tom10:{}", short_id)),
+            InlineButton::new(s.btn_snooze_15m, format!("rem:snooze:15m:{}", short_id)),
+            InlineButton::new(s.btn_snooze_1h, format!("rem:snooze:1h:{}", short_id)),
+            InlineButton::new(s.btn_snooze_tom10, format!("rem:snooze:tom10:{}", short_id)),
         ],
         vec![
-            InlineButton::new("✓ done", format!("rem:done:{}", short_id)),
-            InlineButton::new("{ queue }", "nav:queue"),
+            InlineButton::new(s.btn_done, format!("rem:done:{}", short_id)),
+            InlineButton::new(s.btn_queue, "nav:queue"),
         ],
     ]);
     (html, kb)
@@ -801,42 +879,47 @@ pub fn render_fired_reminder(rem: &Reminder) -> (String, InlineKeyboard) {
 
 /// Updated card after a fired reminder is snoozed.
 pub fn render_snoozed_reminder(
+    lang: BotLang,
     text: &str,
     due_at: DateTime<Utc>,
     preset_label: &str,
 ) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let local = due_at.with_timezone(&Local);
     let html = format!(
-        "{}\n\n{}\n\n<code>snoozed </code> <code>{}</code>  → <code>{}</code>",
-        hud_header("reminder // snoozed"),
+        "{}\n\n{}\n\n<code>{}</code> <code>{}</code>  → <code>{}</code>",
+        hud_header(tr(lang, "reminder // snoozed", "напоминание // отложено")),
         escape_html(text),
+        tr(lang, "snoozed ", "отложено"),
         escape_html(preset_label),
         local.format("%d.%m %H:%M")
     );
-    let kb = InlineKeyboard::new(vec![vec![InlineButton::new("{ queue }", "nav:queue")]]);
+    let kb = InlineKeyboard::new(vec![vec![InlineButton::new(s.btn_queue, "nav:queue")]]);
     (html, kb)
 }
 
 /// Updated card after a fired reminder is marked done.
-pub fn render_dismissed_reminder(text: &str) -> String {
+pub fn render_dismissed_reminder(lang: BotLang, text: &str) -> String {
     format!(
         "{}\n\n<s>{}</s>",
-        hud_header("reminder // done"),
+        hud_header(tr(lang, "reminder // done", "напоминание // готово")),
         escape_html(text)
     )
 }
 
 /// Paginated notes panel with search filter, quick creation, and per-item deletion.
 pub fn render_notes(
+    lang: BotLang,
     notes: &[Note],
     page: usize,
     query: Option<&str>,
     awaiting_note: bool,
 ) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let header = if query.is_some() {
-        hud_header("notes // search")
+        hud_header(tr(lang, "notes // search", "заметки // поиск"))
     } else {
-        hud_header("notes")
+        hud_header(tr(lang, "notes", "заметки"))
     };
 
     let total = notes.len();
@@ -848,14 +931,16 @@ pub fn render_notes(
     let mut lines = vec![header, String::new()];
     if let Some(q) = query {
         lines.push(format!(
-            "<code>filter  </code> <code>{}</code>  · <code>{}</code> matches",
+            "<code>filter  </code> <code>{}</code>  · <code>{}</code> {}",
             escape_html(q),
-            total
+            total,
+            s.matches_word
         ));
     } else {
         lines.push(format!(
-            "<code>total   </code> <code>{}</code>  · page <code>{}/{}</code>",
+            "<code>total   </code> <code>{}</code>  · {} <code>{}/{}</code>",
             total,
+            s.page_word,
             page + 1,
             total_pages
         ));
@@ -865,9 +950,9 @@ pub fn render_notes(
     if slice.is_empty() {
         lines.push(String::new());
         if query.is_some() {
-            lines.push("<i>no notes match your search</i>".to_string());
+            lines.push(s.notes_no_matches.to_string());
         } else {
-            lines.push("<i>no notes yet</i>".to_string());
+            lines.push(s.notes_empty.to_string());
         }
     } else {
         lines.push(String::new());
@@ -904,7 +989,7 @@ pub fn render_notes(
 
     lines.push(String::new());
     if awaiting_note {
-        lines.push("<i>send text or voice message to save as a note</i>".to_string());
+        lines.push(s.notes_awaiting_hint.to_string());
     } else {
         lines.push(
             "<code>/note &lt;text&gt;</code> · <code>/notes &lt;query&gt;</code> · <code>/notes del &lt;id&gt;</code>"
@@ -913,18 +998,18 @@ pub fn render_notes(
     }
 
     if query.is_some() {
-        rows.push(vec![InlineButton::new("× clear filter", "notes:page:0")]);
+        rows.push(vec![InlineButton::new(s.btn_clear_filter, "notes:page:0")]);
     } else {
         let mut nav_row: Vec<InlineButton> = Vec::new();
         if page > 0 {
             nav_row.push(InlineButton::new(
-                "‹ prev",
+                s.btn_prev,
                 format!("notes:page:{}", page - 1),
             ));
         }
         if page + 1 < total_pages {
             nav_row.push(InlineButton::new(
-                "next ›",
+                s.btn_next,
                 format!("notes:page:{}", page + 1),
             ));
         }
@@ -934,28 +1019,29 @@ pub fn render_notes(
     }
 
     let create_btn = if awaiting_note {
-        InlineButton::new("× cancel", "note:cancel_new")
+        InlineButton::new(s.btn_cancel, "note:cancel_new")
     } else {
-        InlineButton::new("+ new note", "note:new")
+        InlineButton::new(s.btn_new_note, "note:new")
     };
     rows.push(vec![
         create_btn,
-        InlineButton::new("↻ sync", format!("notes:page:{}", page)),
-        InlineButton::new("← console", "nav:console"),
+        InlineButton::new(s.btn_sync, format!("notes:page:{}", page)),
+        InlineButton::new(s.btn_back_console, "nav:console"),
     ]);
 
     (lines.join("\n"), InlineKeyboard::new(rows))
 }
 
 /// Confirmation card after saving a text or voice note.
-pub fn render_note_saved(note: &Note) -> (String, InlineKeyboard) {
+pub fn render_note_saved(lang: BotLang, note: &Note) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let badge = match note.source {
-        NoteSource::Voice => "🎙 voice",
-        NoteSource::Text => "✎ text",
+        NoteSource::Voice => s.badge_voice,
+        NoteSource::Text => s.badge_text,
     };
     let preview: String = note.text.chars().take(800).collect();
     let text = [
-        hud_header("notes // saved"),
+        hud_header(tr(lang, "notes // saved", "заметки // сохранено")),
         String::new(),
         format!(
             "<code>id      </code> <code>#{}</code>  · {}  · <code>{} {}</code>",
@@ -970,8 +1056,8 @@ pub fn render_note_saved(note: &Note) -> (String, InlineKeyboard) {
     .join("\n");
 
     let kb = InlineKeyboard::new(vec![vec![
-        InlineButton::new("{ notes }", "notes:page:0"),
-        InlineButton::new("+ new", "note:new"),
+        InlineButton::new(s.btn_notes, "notes:page:0"),
+        InlineButton::new(s.btn_new_short, "note:new"),
         InlineButton::new(format!("× #{}", note.id), format!("note:del:{}:0", note.id)),
     ]]);
 
@@ -979,10 +1065,11 @@ pub fn render_note_saved(note: &Note) -> (String, InlineKeyboard) {
 }
 
 /// Live execution HUD shown while `agy` is processing a request.
-pub fn render_exec_progress(progress: &AgyProgress) -> (String, InlineKeyboard) {
+pub fn render_exec_progress(lang: BotLang, progress: &AgyProgress) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let body = match progress {
         AgyProgress::Thinking { elapsed_secs } => {
-            format!("▸ <code>thinking</code> · <code>{}s</code>", elapsed_secs)
+            format!("▸ <code>{}</code> · <code>{}s</code>", s.exec_thinking, elapsed_secs)
         }
         AgyProgress::Step { elapsed_secs, step } => {
             format!(
@@ -997,80 +1084,125 @@ pub fn render_exec_progress(progress: &AgyProgress) -> (String, InlineKeyboard) 
             ..
         } => {
             format!(
-                "▸ <code>streaming</code> · <code>{}s</code>\n\n<blockquote>{}</blockquote>",
+                "▸ <code>{}</code> · <code>{}s</code>\n\n<blockquote>{}</blockquote>",
+                s.exec_streaming,
                 elapsed_secs,
                 escape_html(preview)
             )
         }
     };
 
-    let text = format!("{}\n\n{}", hud_header("exec"), body);
-    let kb = InlineKeyboard::new(vec![vec![InlineButton::new("× abort", "exec:abort")]]);
+    let text = format!("{}\n\n{}", hud_header(tr(lang, "exec", "работаю")), body);
+    let kb = InlineKeyboard::new(vec![vec![InlineButton::new(s.btn_abort, "exec:abort")]]);
     (text, kb)
 }
 
 /// Status HUD shown when a message arrives while another request is running in the same thread.
-pub fn render_queued_status(thread_key: &str, position: usize) -> (String, InlineKeyboard) {
+pub fn render_queued_status(
+    lang: BotLang,
+    thread_key: &str,
+    position: usize,
+) -> (String, InlineKeyboard) {
+    let s = strings(lang);
     let text = format!(
-        "{}\n\n▸ <code>waiting in queue</code> · <code>#{}</code>\n<code>thread  </code> <code>{}</code>\n<i>will start automatically once the active request finishes</i>",
-        hud_header("queued"),
+        "{}\n\n▸ <code>{}</code> · <code>#{}</code>\n<code>thread  </code> <code>{}</code>\n{}",
+        hud_header(tr(lang, "queued", "в очереди")),
+        s.queued_waiting,
         position,
-        escape_html(thread_key)
+        escape_html(thread_key),
+        s.queued_auto_hint
     );
     let kb = InlineKeyboard::new(vec![vec![InlineButton::new(
-        "× abort active",
+        s.btn_abort_active,
         "exec:abort",
     )]]);
     (text, kb)
 }
 
 /// Compact command reference in the Veron netrunner style.
-pub fn render_help() -> (String, InlineKeyboard) {
-    let header = hud_header("help");
-    let text = [
-        header.as_str(),
-        "",
-        "<code>/status</code>   console hub + vps telemetry",
-        "<code>/mode</code>     switch engine (AGY / GROQ fast chat)",
-        "<code>/limits</code>   token usage, daily budget & timeout",
-        "<code>/threads</code>  switch or create dialog thread",
-        "<code>/topic</code>    create a private-chat forum topic",
-        "<code>/new</code>      reset active thread session",
-        "<code>/model</code>    show or set model",
-        "<code>/effort</code>   low · medium · high",
-        "<code>/veron</code>    pc dashboard (tunnel, sessions, clip)",
-        "<code>/clip</code>     read or set pc clipboard",
-        "<code>/screen</code>   live pc screenshot",
-        "<code>/pc</code>       run powershell on pc",
-        "<code>/open</code>     open url or app on pc",
-        "<code>/note</code>     save a text or voice note",
-        "<code>/notes</code>    browse, search, or delete notes",
-        "<code>/remind</code>   schedule reminder",
-        "<code>/reminders</code> open reminders queue",
-        "<code>/cancel</code>   abort running request",
-    ]
-    .join("\n");
+pub fn render_help(lang: BotLang, topics_enabled: bool) -> (String, InlineKeyboard) {
+    let s = strings(lang);
+    let header = hud_header(tr(lang, "help", "справка"));
+    let mut lines: Vec<&str> = match lang {
+        BotLang::En => vec![
+            header.as_str(),
+            "",
+            "<code>/status</code>   console hub + vps telemetry",
+            "<code>/mode</code>     switch engine (AGY / GROQ fast chat)",
+            "<code>/lang</code>     switch bot language (EN / RU)",
+            "<code>/limits</code>   token usage, daily budget & timeout",
+            "<code>/threads</code>  switch or create dialog thread",
+            "<code>/new</code>      reset active thread session",
+            "<code>/model</code>    show or set model",
+            "<code>/effort</code>   low · medium · high",
+            "<code>/veron</code>    pc dashboard (tunnel, sessions, clip)",
+            "<code>/clip</code>     read or set pc clipboard",
+            "<code>/screen</code>   live pc screenshot",
+            "<code>/pc</code>       run powershell on pc",
+            "<code>/open</code>     open url or app on pc",
+            "<code>/note</code>     save a text or voice note",
+            "<code>/notes</code>    browse, search, or delete notes",
+            "<code>/remind</code>   schedule reminder",
+            "<code>/reminders</code> open reminders queue",
+            "<code>/cancel</code>   abort running request",
+        ],
+        BotLang::Ru => vec![
+            header.as_str(),
+            "",
+            "<code>/status</code>   консоль и телеметрия VPS",
+            "<code>/mode</code>     переключить движок (AGY / GROQ)",
+            "<code>/lang</code>     язык интерфейса бота (RU / EN)",
+            "<code>/limits</code>   токены, дневной лимит и таймаут",
+            "<code>/threads</code>  переключить или создать тред",
+            "<code>/new</code>      сбросить текущую сессию",
+            "<code>/model</code>    показать или сменить модель",
+            "<code>/effort</code>   low · medium · high",
+            "<code>/veron</code>    панель ПК (туннель, сессии, буфер)",
+            "<code>/clip</code>     прочитать или записать буфер ПК",
+            "<code>/screen</code>   скриншот экрана Windows ПК",
+            "<code>/pc</code>       выполнить PowerShell на ПК",
+            "<code>/open</code>     открыть URL или программу на ПК",
+            "<code>/note</code>     сохранить текстовую/голосовую заметку",
+            "<code>/notes</code>    просмотр, поиск и удаление заметок",
+            "<code>/remind</code>   поставить напоминание",
+            "<code>/reminders</code> очередь напоминаний",
+            "<code>/cancel</code>   остановить текущий запрос",
+        ],
+    };
 
-    let kb = InlineKeyboard::new(vec![vec![InlineButton::new("{ console }", "nav:console")]]);
-    (text, kb)
+    if topics_enabled {
+        let topic_line = match lang {
+            BotLang::En => "<code>/topic</code>    create a private-chat forum topic",
+            BotLang::Ru => "<code>/topic</code>    создать топик-ветку в чате",
+        };
+        lines.insert(7, topic_line);
+    }
+
+    let kb = InlineKeyboard::new(vec![vec![
+        InlineButton::new(s.btn_console, "nav:console"),
+        InlineButton::new(format!("🌐 {}", lang.label()), "lang:toggle"),
+    ]]);
+    (lines.join("\n"), kb)
 }
 
 /// Renders a compact self-contained HTML/CSS status widget for Bot API 10.4 `sendWidget`.
 /// Kept well under 4 KB compressed so Telegram renders it cleanly inside a private-chat bubble.
 pub fn render_status_widget_html(
+    lang: BotLang,
     veron: &VeronStatus,
     tel: &VpsTelemetry,
     uptime_secs: u64,
 ) -> String {
+    let s = strings(lang);
     let pc_dot = if veron.online { "#34d399" } else { "#f87171" };
     let pc_state = if veron.online { "ONLINE" } else { "OFFLINE" };
     let pc_sub = if veron.online {
         format!(
-            "{}:{} · {} session(s)",
-            veron.host, veron.port, veron.sessions_count
+            "{}:{} · {} {}",
+            veron.host, veron.port, veron.sessions_count, s.widget_sessions_word
         )
     } else {
-        "reverse tunnel closed".to_string()
+        s.widget_tunnel_closed.to_string()
     };
     let (ram_label, ram_pct) = match (tel.mem_used_mb, tel.mem_total_mb) {
         (Some(u), Some(t)) if t > 0 => (
@@ -1081,7 +1213,7 @@ pub fn render_status_widget_html(
     };
     let disk_pct = tel.disk_used_pct.unwrap_or(0).min(100);
     let disk_sub = match (tel.disk_free_gb, tel.disk_total_gb) {
-        (Some(f), Some(t)) => format!("{:.1} GB free / {:.0} GB", f, t),
+        (Some(f), Some(t)) => format!("{:.1} {} / {:.0} GB", f, s.widget_gb_free, t),
         _ => "—".to_string(),
     };
     let uptime = format_duration_short(uptime_secs);
@@ -1164,8 +1296,19 @@ mod tests {
             disk_total_gb: Some(40.0),
             host_uptime_secs: Some(7200),
         };
-        let (html, kb) =
-            render_console(&cfg, &st, &sess, "main", 1, 3, 95, &tel, 12_500, 2_000_000);
+        let (html, kb) = render_console(
+            BotLang::En,
+            &cfg,
+            &st,
+            &sess,
+            "main",
+            1,
+            3,
+            95,
+            &tel,
+            12_500,
+            2_000_000,
+        );
         assert!(html.contains("{ veron // console }"));
         assert!(html.contains("● online"));
         assert!(html.contains("cpu 0.12/0.24"));
@@ -1176,6 +1319,24 @@ mod tests {
         assert_eq!(kb.inline_keyboard.len(), 2);
         assert_eq!(kb.inline_keyboard[0].len(), 3);
         assert_eq!(kb.inline_keyboard[1].len(), 3);
+
+        // Russian localization check
+        let (ru_html, ru_kb) = render_console(
+            BotLang::Ru,
+            &cfg,
+            &st,
+            &sess,
+            "main",
+            1,
+            3,
+            95,
+            &tel,
+            12_500,
+            2_000_000,
+        );
+        assert!(ru_html.contains("{ veron // консоль }"));
+        assert!(ru_html.contains("● онлайн"));
+        assert_eq!(ru_kb.inline_keyboard[0][0].text, "{ агент }");
         let _ = PathBuf::new();
     }
 
@@ -1200,7 +1361,7 @@ mod tests {
             },
         );
 
-        let (html, kb) = render_limits(&usage, 300, 2_000_000);
+        let (html, kb) = render_limits(BotLang::En, &usage, 300, 2_000_000);
         assert!(html.contains("{ veron // limits }"));
         assert!(html.contains("2026-12-01"));
         assert!(html.contains("22.0k"));
@@ -1222,10 +1383,13 @@ mod tests {
 
     #[test]
     fn exec_progress_includes_abort_button() {
-        let (html, kb) = render_exec_progress(&AgyProgress::Step {
-            elapsed_secs: 7,
-            step: "tool_call".to_string(),
-        });
+        let (html, kb) = render_exec_progress(
+            BotLang::En,
+            &AgyProgress::Step {
+                elapsed_secs: 7,
+                step: "tool_call".to_string(),
+            },
+        );
         assert!(html.contains("{ veron // exec }"));
         assert!(html.contains("tool_call"));
         assert_eq!(kb.inline_keyboard[0][0].callback_data, "exec:abort");
@@ -1250,7 +1414,7 @@ mod tests {
             },
         ];
 
-        let (html, kb) = render_threads("dev", None, &threads, false);
+        let (html, kb) = render_threads(BotLang::En, "dev", None, &threads, false);
         assert!(html.contains("{ veron // threads }"));
         assert!(html.contains("dev"));
         assert!(html.contains("11112222"));
@@ -1267,7 +1431,7 @@ mod tests {
         assert!(all_cb.contains(&"thread:del:dev"));
 
         // When inside a forum topic, show topic notice and omit named delete button
-        let (topic_html, topic_kb) = render_threads("main", Some(777), &threads, true);
+        let (topic_html, topic_kb) = render_threads(BotLang::En, "main", Some(777), &threads, true);
         assert!(topic_html.contains("topic:777"));
         let topic_cb: Vec<&str> = topic_kb
             .inline_keyboard
@@ -1298,7 +1462,7 @@ mod tests {
             .collect();
 
         // Page 0: 5 items + next button
-        let (html0, kb0) = render_notes(&sample_notes, 0, None, false);
+        let (html0, kb0) = render_notes(BotLang::En, &sample_notes, 0, None, false);
         assert!(html0.contains("{ veron // notes }"));
         assert!(html0.contains("1/2"));
         assert!(html0.contains("#7"));
@@ -1314,7 +1478,7 @@ mod tests {
         assert!(cb0.contains(&"note:new"));
 
         // Page 1: 2 items + prev button
-        let (html1, kb1) = render_notes(&sample_notes, 1, None, true);
+        let (html1, kb1) = render_notes(BotLang::En, &sample_notes, 1, None, true);
         assert!(html1.contains("2/2"));
         assert!(html1.contains("send text or voice message"));
         let cb1: Vec<&str> = kb1
@@ -1327,7 +1491,8 @@ mod tests {
         assert!(cb1.contains(&"note:cancel_new"));
 
         // Search filter view
-        let (search_html, search_kb) = render_notes(&sample_notes[..1], 0, Some("item"), false);
+        let (search_html, search_kb) =
+            render_notes(BotLang::En, &sample_notes[..1], 0, Some("item"), false);
         assert!(search_html.contains("{ veron // notes // search }"));
         assert!(search_html.contains("item"));
         let search_cb: Vec<&str> = search_kb
@@ -1339,7 +1504,7 @@ mod tests {
         assert!(search_cb.contains(&"notes:page:0"));
 
         // Saved card
-        let (saved_html, saved_kb) = render_note_saved(&sample_notes[0]);
+        let (saved_html, saved_kb) = render_note_saved(BotLang::En, &sample_notes[0]);
         assert!(saved_html.contains("{ veron // notes // saved }"));
         assert!(saved_html.contains("#7"));
         let saved_cb: Vec<&str> = saved_kb
@@ -1384,7 +1549,7 @@ mod tests {
             .collect();
         sessions[0].cwd = "C:\\dev\\veron".to_string();
 
-        let (html, kb) = render_pc(&st, Some(&sessions), None);
+        let (html, kb) = render_pc(BotLang::En, &st, Some(&sessions), None);
         assert!(html.contains("{ veron // pc }"));
         assert!(html.contains("8 active / 9 total"));
         assert!(html.contains("Shell &lt;1&gt;"));
@@ -1409,11 +1574,12 @@ mod tests {
 
     #[test]
     fn clipboard_panel_renders_content_truncation_and_awaiting_write() {
-        let (empty_html, _) = render_clipboard(Some("   "), None, false);
+        let (empty_html, _) = render_clipboard(BotLang::En, Some("   "), None, false);
         assert!(empty_html.contains("{ veron // clip }"));
         assert!(empty_html.contains("clipboard is empty"));
 
         let (normal_html, normal_kb) = render_clipboard(
+            BotLang::En,
             Some("hello <world> & friends"),
             Some("<i>copied to pc clipboard</i>"),
             false,
@@ -1431,10 +1597,10 @@ mod tests {
         assert!(normal_cbs.contains(&"nav:pc"));
 
         let huge = "a".repeat(3000);
-        let (trunc_html, _) = render_clipboard(Some(&huge), None, false);
+        let (trunc_html, _) = render_clipboard(BotLang::En, Some(&huge), None, false);
         assert!(trunc_html.contains("3000 chars total"));
 
-        let (wait_html, wait_kb) = render_clipboard(None, None, true);
+        let (wait_html, wait_kb) = render_clipboard(BotLang::En, None, None, true);
         assert!(wait_html.contains("send text in your next message"));
         let wait_cbs: Vec<&str> = wait_kb
             .inline_keyboard
@@ -1446,11 +1612,32 @@ mod tests {
     }
 
     #[test]
-    fn help_includes_veron_and_clip() {
-        let (html, _) = render_help();
+    fn help_includes_veron_clip_and_lang() {
+        let (html, _) = render_help(BotLang::En, false);
         assert!(html.contains("/veron"));
         assert!(html.contains("/clip"));
         assert!(html.contains("/mode"));
+        assert!(html.contains("/lang"));
+        assert!(!html.contains("/topic"));
+
+        let (ru_html, _) = render_help(BotLang::Ru, true);
+        assert!(ru_html.contains("{ veron // справка }"));
+        assert!(ru_html.contains("/topic"));
+    }
+
+    #[test]
+    fn lang_panel_renders_both_languages() {
+        let (html, kb) = render_lang_panel(BotLang::Ru);
+        assert!(html.contains("{ veron // язык }"));
+        assert!(html.contains("Русский"));
+        let cbs: Vec<&str> = kb
+            .inline_keyboard
+            .iter()
+            .flatten()
+            .map(|b| b.callback_data.as_str())
+            .collect();
+        assert!(cbs.contains(&"lang:set:en"));
+        assert!(cbs.contains(&"lang:set:ru"));
     }
 
     #[test]
@@ -1462,7 +1649,7 @@ mod tests {
             text: "Check <release> build".to_string(),
             created_at: Utc::now(),
         };
-        let (html, kb) = render_fired_reminder(&rem);
+        let (html, kb) = render_fired_reminder(BotLang::En, &rem);
         assert!(html.contains("{ veron // reminder }"));
         assert!(html.contains("Check &lt;release&gt; build"));
 
@@ -1478,12 +1665,13 @@ mod tests {
         assert!(cbs.contains(&"rem:done:abcdef12-345"));
         assert!(cbs.contains(&"nav:queue"));
 
-        let (snoozed_html, snoozed_kb) = render_snoozed_reminder(&rem.text, Utc::now(), "+15m");
+        let (snoozed_html, snoozed_kb) =
+            render_snoozed_reminder(BotLang::En, &rem.text, Utc::now(), "+15m");
         assert!(snoozed_html.contains("{ veron // reminder // snoozed }"));
         assert!(snoozed_html.contains("+15m"));
         assert_eq!(snoozed_kb.inline_keyboard[0][0].callback_data, "nav:queue");
 
-        let done_html = render_dismissed_reminder(&rem.text);
+        let done_html = render_dismissed_reminder(BotLang::En, &rem.text);
         assert!(done_html.contains("{ veron // reminder // done }"));
         assert!(done_html.contains("<s>Check &lt;release&gt; build</s>"));
     }
@@ -1491,6 +1679,7 @@ mod tests {
     #[test]
     fn mode_panel_and_queued_status_render_expected_controls() {
         let (html, kb) = render_mode_panel(
+            BotLang::En,
             ChatEngine::Groq,
             true,
             "llama-3.3-70b-versatile",
@@ -1510,7 +1699,7 @@ mod tests {
         assert!(cbs.contains(&"mode:set:agy"));
         assert!(cbs.contains(&"mode:set:groq"));
 
-        let (q_html, q_kb) = render_queued_status("dev", 2);
+        let (q_html, q_kb) = render_queued_status(BotLang::En, "dev", 2);
         assert!(q_html.contains("{ veron // queued }"));
         assert!(q_html.contains("#2"));
         assert!(q_html.contains("dev"));

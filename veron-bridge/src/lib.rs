@@ -3,6 +3,7 @@ pub mod config;
 pub mod daemon;
 pub mod format;
 pub mod groq;
+pub mod i18n;
 pub mod media;
 pub mod mind;
 pub mod notes;

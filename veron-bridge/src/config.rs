@@ -28,6 +28,8 @@ pub struct BridgeConfig {
     pub groq_whisper_prompt: Option<String>,
     pub mind_dir: PathBuf,
     pub mind_enabled: bool,
+    pub bot_lang: crate::i18n::BotLang,
+    pub telegram_topics_enabled: bool,
 }
 
 impl BridgeConfig {
@@ -299,6 +301,8 @@ impl BridgeConfig {
             expand(&mind_dir_raw)
         };
         let mind_enabled = parse_bool(&get("VERON_MIND_ENABLED", "true"), true);
+        let bot_lang = crate::i18n::BotLang::parse(&get("BOT_LANG", "en")).unwrap_or_default();
+        let telegram_topics_enabled = parse_bool(&get("TELEGRAM_TOPICS_ENABLED", "false"), false);
 
         Self {
             data_dir,
@@ -326,6 +330,8 @@ impl BridgeConfig {
             groq_whisper_prompt,
             mind_dir,
             mind_enabled,
+            bot_lang,
+            telegram_topics_enabled,
         }
     }
 }
@@ -610,5 +616,23 @@ mod tests {
             cfg.tg_offset_file(),
             PathBuf::from("/tmp/vb-data/tg_offset.txt")
         );
+    }
+
+    #[test]
+    fn bot_lang_and_topics_load_defaults_and_overrides() {
+        let dir = std::env::temp_dir().join(format!("vb_lang_cfg_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".env");
+        std::fs::write(&file, "BOT_LANG=ru\nTELEGRAM_TOPICS_ENABLED=true\n").unwrap();
+
+        let cfg = BridgeConfig::load(Some(&file));
+        assert_eq!(cfg.bot_lang, crate::i18n::BotLang::Ru);
+        assert!(cfg.telegram_topics_enabled);
+
+        let default_cfg = BridgeConfig::load(Some(Path::new("/nonexistent/.env")));
+        assert_eq!(default_cfg.bot_lang, crate::i18n::BotLang::En);
+        assert!(!default_cfg.telegram_topics_enabled);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

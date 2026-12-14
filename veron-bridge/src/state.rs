@@ -1,3 +1,4 @@
+use crate::i18n::BotLang;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -75,6 +76,8 @@ pub struct ChatSession {
     pub effort: Option<String>,
     #[serde(default)]
     pub engine: ChatEngine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<BotLang>,
     #[serde(default = "default_thread_name")]
     pub active_thread: String,
     #[serde(default)]
@@ -88,6 +91,7 @@ impl Default for ChatSession {
             model: None,
             effort: None,
             engine: ChatEngine::Agy,
+            lang: None,
             active_thread: default_thread_name(),
             threads: BTreeMap::new(),
         }
@@ -395,6 +399,21 @@ impl BotStateStore {
         guard.chats.entry(chat_id).or_default().engine = engine;
         self.save_locked(&guard)
     }
+
+    pub fn get_lang(&self, chat_id: i64, default_lang: BotLang) -> BotLang {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .chats
+            .get(&chat_id)
+            .and_then(|c| c.lang)
+            .unwrap_or(default_lang)
+    }
+
+    pub fn set_lang(&self, chat_id: i64, lang: BotLang) -> Result<(), String> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.chats.entry(chat_id).or_default().lang = Some(lang);
+        self.save_locked(&guard)
+    }
 }
 
 #[cfg(test)]
@@ -591,6 +610,22 @@ mod tests {
         store.set_engine(99, ChatEngine::Groq).unwrap();
         let reloaded = BotStateStore::load(path);
         assert_eq!(reloaded.get_session(99).engine, ChatEngine::Groq);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn chat_lang_falls_back_to_default_and_persists() {
+        let dir = std::env::temp_dir().join(format!("vb_lang_{}", uuid::Uuid::new_v4()));
+        let path = dir.join("state.json");
+        let store = BotStateStore::load(path.clone());
+
+        assert_eq!(store.get_lang(77, BotLang::En), BotLang::En);
+        assert_eq!(store.get_lang(77, BotLang::Ru), BotLang::Ru);
+
+        store.set_lang(77, BotLang::Ru).unwrap();
+        let reloaded = BotStateStore::load(path);
+        assert_eq!(reloaded.get_lang(77, BotLang::En), BotLang::Ru);
 
         let _ = std::fs::remove_dir_all(dir);
     }

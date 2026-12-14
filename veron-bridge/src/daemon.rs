@@ -5,6 +5,7 @@ use crate::agy::{
 use crate::config::BridgeConfig;
 use crate::format::{escape_html, extract_inline_buttons, hud_header};
 use crate::groq::{ChatMessage, GroqClient, MAX_WHISPER_FILE_BYTES};
+use crate::i18n::{self, strings, tr, BotLang};
 use crate::media::{
     cleanup_media_dir, compose_agent_prompt, compose_agent_prompt_multi, compose_voice_prompt,
     format_reply_context, infer_extension, sanitize_filename, save_incoming_file, AttachmentKind,
@@ -48,28 +49,6 @@ const MEDIA_GROUP_DEBOUNCE_MS: u64 = 1300;
 const DRAFT_THROTTLE_MS: u64 = 120;
 const FALLBACK_EDIT_THROTTLE_MS: u64 = 1200;
 const DRAFT_KEEPALIVE_SECS: u64 = 20;
-
-const BOT_COMMANDS: &[(&str, &str)] = &[
-    ("status", "Console hub + VPS telemetry"),
-    ("mode", "Switch chat engine (AGY / GROQ)"),
-    ("limits", "Token usage, daily budget & timeout"),
-    ("threads", "Switch or create dialog threads"),
-    ("topic", "Create a private-chat forum topic"),
-    ("new", "Reset active thread session"),
-    ("cancel", "Abort active agent request"),
-    ("model", "Show or switch agent model"),
-    ("effort", "Switch effort (low / medium / high)"),
-    ("veron", "Veron PC dashboard (tunnel, sessions, clip)"),
-    ("clip", "Read or set Windows PC clipboard"),
-    ("screen", "Live Windows PC screenshot"),
-    ("pc", "Run PowerShell on Windows PC"),
-    ("open", "Open URL or app on Windows PC"),
-    ("note", "Save a text or voice note"),
-    ("notes", "Browse, search, or delete notes"),
-    ("remind", "Schedule reminder (e.g. 30m check build)"),
-    ("reminders", "Open reminders queue"),
-    ("help", "Command reference"),
-];
 
 const GROQ_FAST_SYSTEM_PROMPT: &str = "You are a concise, helpful fast-chat assistant inside Veron Bridge (Telegram). Reply clearly in the user's language. You do not have access to local files, shell, or the Windows PC in GROQ fast mode — if the user asks for repo edits, terminal commands, or PC actions, briefly remind them to switch to /mode agy.";
 
@@ -299,6 +278,10 @@ impl DaemonContext {
         }
     }
 
+    fn chat_lang(&self, chat_id: i64) -> BotLang {
+        self.state.get_lang(chat_id, self.cfg.bot_lang)
+    }
+
     async fn fetch_models(&self, force_refresh: bool) -> Result<Vec<AgyModelInfo>, String> {
         if !force_refresh {
             let cached = self.models_cache.lock().await;
@@ -360,8 +343,18 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
         );
     }
 
-    tg.set_my_commands(BOT_COMMANDS).await;
-    tg.set_my_settings_topics(true, true, true).await;
+    let default_cmds = i18n::bot_commands(config.bot_lang, config.telegram_topics_enabled);
+    let en_cmds = i18n::bot_commands(BotLang::En, config.telegram_topics_enabled);
+    let ru_cmds = i18n::bot_commands(BotLang::Ru, config.telegram_topics_enabled);
+    tg.set_my_commands_for_lang(&default_cmds, None).await;
+    tg.set_my_commands_for_lang(&en_cmds, Some("en")).await;
+    tg.set_my_commands_for_lang(&ru_cmds, Some("ru")).await;
+    tg.set_my_settings_topics(
+        config.telegram_topics_enabled,
+        config.telegram_topics_enabled,
+        config.telegram_topics_enabled,
+    )
+    .await;
 
     let state = BotStateStore::load(config.state_file());
     let usage = UsageStore::load(config.usage_file());
@@ -407,7 +400,8 @@ pub async fn run_daemon(config: BridgeConfig) -> Result<(), String> {
             let mut delivered_ids: Vec<String> = Vec::new();
             for item in due {
                 let short_id: String = item.id.chars().take(12).collect();
-                let (html, kb) = ui::render_fired_reminder(&item);
+                let lang = rem_ctx.chat_lang(item.chat_id);
+                let (html, kb) = ui::render_fired_reminder(lang, &item);
                 match rem_ctx.tg.send_html(item.chat_id, &html, Some(&kb)).await {
                     Ok(_) => {
                         rem_ctx
@@ -727,11 +721,12 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
     let topic_id = msg.topic_id();
     let msg_text_fallback = msg.text.clone();
     let thread_key = ctx.state.resolve_thread_key(chat_id, topic_id);
+    let lang = ctx.chat_lang(chat_id);
     let data = cb.data.unwrap_or_default();
 
     if let Some(val) = data.strip_prefix("ans:") {
         ctx.tg
-            .answer_callback_query(&cb.id, Some("sent"), false)
+            .answer_callback_query(&cb.id, Some(tr(lang, "sent", "отправлено")), false)
             .await;
         let prompt = val.trim().to_string();
         if !prompt.is_empty() {
@@ -744,12 +739,34 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         "exec:abort" => {
             let cancelled = ctx.cancel_active(chat_id, &thread_key).await;
             let notice = if cancelled {
-                "aborting..."
+                tr(lang, "aborting...", "останавливаю...")
             } else {
-                "nothing running"
+                tr(lang, "nothing running", "нет активных задач")
             };
             ctx.tg
                 .answer_callback_query(&cb.id, Some(notice), false)
+                .await;
+        }
+        "lang:toggle" => {
+            let new_lang = lang.toggle();
+            let _ = ctx.state.set_lang(chat_id, new_lang);
+            ctx.tg
+                .answer_callback_query(
+                    &cb.id,
+                    Some(&format!(
+                        "{} → {}",
+                        tr(new_lang, "lang", "язык"),
+                        new_lang.native_name()
+                    )),
+                    false,
+                )
+                .await;
+            let sess = ctx.state.get_session(chat_id);
+            let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
+            let (html, kb) = ui::render_agent(new_lang, &ctx.cfg, &sess, &thread_key, timeout);
+            let _ = ctx
+                .tg
+                .edit_message_html(chat_id, message_id, &html, Some(&kb))
                 .await;
         }
         "nav:console" => {
@@ -764,6 +781,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                 .usage
                 .effective_daily_limit(ctx.cfg.agy_daily_token_limit);
             let (html, kb) = ui::render_console(
+                lang,
                 &ctx.cfg,
                 &st,
                 &sess,
@@ -784,7 +802,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg.answer_callback_query(&cb.id, None, false).await;
             let notes = ctx.list_notes();
-            let (html, kb) = ui::render_notes(&notes, 0, None, false);
+            let (html, kb) = ui::render_notes(lang, &notes, 0, None, false);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -794,10 +812,18 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.set_pending_input(chat_id, topic_id, Some(PendingInput::Note))
                 .await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("send text or voice note"), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(tr(
+                        lang,
+                        "send text or voice note",
+                        "отправь текст или голосовое",
+                    )),
+                    false,
+                )
                 .await;
             let notes = ctx.list_notes();
-            let (html, kb) = ui::render_notes(&notes, 0, None, true);
+            let (html, kb) = ui::render_notes(lang, &notes, 0, None, true);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -806,10 +832,10 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         "note:cancel_new" => {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("cancelled"), false)
+                .answer_callback_query(&cb.id, Some(tr(lang, "cancelled", "отменено")), false)
                 .await;
             let notes = ctx.list_notes();
-            let (html, kb) = ui::render_notes(&notes, 0, None, false);
+            let (html, kb) = ui::render_notes(lang, &notes, 0, None, false);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -820,7 +846,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.tg.answer_callback_query(&cb.id, None, false).await;
             let sess = ctx.state.get_session(chat_id);
             let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
-            let (html, kb) = ui::render_agent(&ctx.cfg, &sess, &thread_key, timeout);
+            let (html, kb) = ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -834,7 +860,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             let daily_limit = ctx
                 .usage
                 .effective_daily_limit(ctx.cfg.agy_daily_token_limit);
-            let (html, kb) = ui::render_limits(&today, timeout, daily_limit);
+            let (html, kb) = ui::render_limits(lang, &today, timeout, daily_limit);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -842,8 +868,8 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         }
         "limits:reset" => {
             let notice = match ctx.usage.reset_today() {
-                Ok(()) => "daily usage reset",
-                Err(_) => "reset failed",
+                Ok(()) => tr(lang, "daily usage reset", "дневной счётчик сброшен"),
+                Err(_) => tr(lang, "reset failed", "ошибка сброса"),
             };
             ctx.tg
                 .answer_callback_query(&cb.id, Some(notice), false)
@@ -853,7 +879,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             let daily_limit = ctx
                 .usage
                 .effective_daily_limit(ctx.cfg.agy_daily_token_limit);
-            let (html, kb) = ui::render_limits(&today, timeout, daily_limit);
+            let (html, kb) = ui::render_limits(lang, &today, timeout, daily_limit);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -864,7 +890,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.tg.answer_callback_query(&cb.id, None, false).await;
             let active = ctx.state.get_active_thread(chat_id);
             let list = ctx.state.list_named_threads(chat_id);
-            let (html, kb) = ui::render_threads(&active, topic_id, &list, false);
+            let (html, kb) = ui::render_threads(lang, &active, topic_id, &list, false);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -874,11 +900,15 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.set_pending_input(chat_id, topic_id, Some(PendingInput::ThreadName))
                 .await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("send new thread name"), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(tr(lang, "send new thread name", "введи имя нового треда")),
+                    false,
+                )
                 .await;
             let active = ctx.state.get_active_thread(chat_id);
             let list = ctx.state.list_named_threads(chat_id);
-            let (html, kb) = ui::render_threads(&active, topic_id, &list, true);
+            let (html, kb) = ui::render_threads(lang, &active, topic_id, &list, true);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -887,11 +917,11 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         "thread:cancel_new" => {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("cancelled"), false)
+                .answer_callback_query(&cb.id, Some(tr(lang, "cancelled", "отменено")), false)
                 .await;
             let active = ctx.state.get_active_thread(chat_id);
             let list = ctx.state.list_named_threads(chat_id);
-            let (html, kb) = ui::render_threads(&active, topic_id, &list, false);
+            let (html, kb) = ui::render_threads(lang, &active, topic_id, &list, false);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -902,11 +932,15 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             let _ = ctx.state.clear_thread_conversation(chat_id, &thread_key);
             ctx.clear_groq_history(chat_id, &thread_key).await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some(&format!("reset {}", thread_key)), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(&format!("{} {}", tr(lang, "reset", "сброшен"), thread_key)),
+                    false,
+                )
                 .await;
             let active = ctx.state.get_active_thread(chat_id);
             let list = ctx.state.list_named_threads(chat_id);
-            let (html, kb) = ui::render_threads(&active, topic_id, &list, false);
+            let (html, kb) = ui::render_threads(lang, &active, topic_id, &list, false);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -916,11 +950,19 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             let _ = ctx.state.clear_thread_conversation(chat_id, &thread_key);
             ctx.clear_groq_history(chat_id, &thread_key).await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some(&format!("cleared {}", thread_key)), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(&format!(
+                        "{} {}",
+                        tr(lang, "cleared", "очищена"),
+                        thread_key
+                    )),
+                    false,
+                )
                 .await;
             let sess = ctx.state.get_session(chat_id);
             let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
-            let (html, kb) = ui::render_agent(&ctx.cfg, &sess, &thread_key, timeout);
+            let (html, kb) = ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -930,7 +972,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg.answer_callback_query(&cb.id, None, false).await;
             let (st, sessions) = ctx.veron.fetch_dashboard().await;
-            let (html, kb) = ui::render_pc(&st, sessions.as_deref(), None);
+            let (html, kb) = ui::render_pc(lang, &st, sessions.as_deref(), None);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -939,7 +981,11 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         "pc:screen" => {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("capturing screen..."), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(tr(lang, "capturing screen...", "делаю скриншот...")),
+                    false,
+                )
                 .await;
             ctx.tg
                 .send_chat_action_in_thread(chat_id, topic_id, "upload_photo")
@@ -974,8 +1020,12 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                 }
                 Err(err) => {
                     let (st, sessions) = ctx.veron.fetch_dashboard().await;
-                    let note = format!("<i>screen error: {}</i>", escape_html(&err));
-                    let (html, kb) = ui::render_pc(&st, sessions.as_deref(), Some(&note));
+                    let note = format!(
+                        "<i>{}: {}</i>",
+                        tr(lang, "screen error", "ошибка скриншота"),
+                        escape_html(&err)
+                    );
+                    let (html, kb) = ui::render_pc(lang, &st, sessions.as_deref(), Some(&note));
                     let _ = ctx
                         .tg
                         .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -987,7 +1037,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg.answer_callback_query(&cb.id, None, false).await;
             let (st, sessions) = ctx.veron.fetch_dashboard().await;
-            let (html, kb) = ui::render_pc(&st, sessions.as_deref(), None);
+            let (html, kb) = ui::render_pc(lang, &st, sessions.as_deref(), None);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -996,13 +1046,21 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         "pc:clip" | "clip:read" => {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("reading clipboard..."), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(tr(lang, "reading clipboard...", "читаю буфер...")),
+                    false,
+                )
                 .await;
             let (html, kb) = match ctx.veron.get_clipboard().await {
-                Ok(clip) => ui::render_clipboard(Some(&clip), None, false),
+                Ok(clip) => ui::render_clipboard(lang, Some(&clip), None, false),
                 Err(err) => {
-                    let note = format!("<i>clipboard error: {}</i>", escape_html(&err));
-                    ui::render_clipboard(None, Some(&note), false)
+                    let note = format!(
+                        "<i>{}: {}</i>",
+                        tr(lang, "clipboard error", "ошибка буфера"),
+                        escape_html(&err)
+                    );
+                    ui::render_clipboard(lang, None, Some(&note), false)
                 }
             };
             let _ = ctx
@@ -1014,9 +1072,13 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             ctx.set_pending_input(chat_id, topic_id, Some(PendingInput::Clipboard))
                 .await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("send text to copy"), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(tr(lang, "send text to copy", "отправь текст для буфера")),
+                    false,
+                )
                 .await;
-            let (html, kb) = ui::render_clipboard(None, None, true);
+            let (html, kb) = ui::render_clipboard(lang, None, None, true);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1025,10 +1087,10 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         "clip:cancel" => {
             ctx.set_pending_input(chat_id, topic_id, None).await;
             ctx.tg
-                .answer_callback_query(&cb.id, Some("cancelled"), false)
+                .answer_callback_query(&cb.id, Some(tr(lang, "cancelled", "отменено")), false)
                 .await;
             let (st, sessions) = ctx.veron.fetch_dashboard().await;
-            let (html, kb) = ui::render_pc(&st, sessions.as_deref(), None);
+            let (html, kb) = ui::render_pc(lang, &st, sessions.as_deref(), None);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1037,7 +1099,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         "nav:queue" => {
             ctx.tg.answer_callback_query(&cb.id, None, false).await;
             let items = ctx.list_reminders();
-            let (html, kb) = ui::render_queue(&items);
+            let (html, kb) = ui::render_queue(lang, &items);
             let _ = ctx
                 .tg
                 .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1045,18 +1107,48 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
         }
         "models:refresh" => {
             ctx.tg
-                .answer_callback_query(&cb.id, Some("syncing models..."), false)
+                .answer_callback_query(
+                    &cb.id,
+                    Some(tr(lang, "syncing models...", "обновляю модели...")),
+                    false,
+                )
                 .await;
             render_models_into(ctx, chat_id, message_id, 0, true).await;
         }
         other => {
+            if let Some(lang_raw) = other.strip_prefix("lang:set:") {
+                if let Some(target) = BotLang::parse(lang_raw) {
+                    let _ = ctx.state.set_lang(chat_id, target);
+                    ctx.tg
+                        .answer_callback_query(
+                            &cb.id,
+                            Some(&format!(
+                                "{} → {}",
+                                tr(target, "lang", "язык"),
+                                target.native_name()
+                            )),
+                            false,
+                        )
+                        .await;
+                    let (html, kb) = ui::render_lang_panel(target);
+                    let _ = ctx
+                        .tg
+                        .edit_message_html(chat_id, message_id, &html, Some(&kb))
+                        .await;
+                    return;
+                }
+            }
             if let Some(eng_raw) = other.strip_prefix("agent:engine:") {
                 if let Some(target) = ChatEngine::parse(eng_raw) {
                     if target == ChatEngine::Groq && !ctx.groq.is_configured() {
                         ctx.tg
                             .answer_callback_query(
                                 &cb.id,
-                                Some("set GROQ_API_KEY in .env first"),
+                                Some(tr(
+                                    lang,
+                                    "set GROQ_API_KEY in .env first",
+                                    "сначала задай GROQ_API_KEY в .env",
+                                )),
                                 true,
                             )
                             .await;
@@ -1066,13 +1158,18 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     ctx.tg
                         .answer_callback_query(
                             &cb.id,
-                            Some(&format!("engine → {}", target.label())),
+                            Some(&format!(
+                                "{} → {}",
+                                tr(lang, "engine", "движок"),
+                                target.label()
+                            )),
                             false,
                         )
                         .await;
                     let sess = ctx.state.get_session(chat_id);
                     let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
-                    let (html, kb) = ui::render_agent(&ctx.cfg, &sess, &thread_key, timeout);
+                    let (html, kb) =
+                        ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
                     let _ = ctx
                         .tg
                         .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1086,7 +1183,11 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                         ctx.tg
                             .answer_callback_query(
                                 &cb.id,
-                                Some("set GROQ_API_KEY in .env first"),
+                                Some(tr(
+                                    lang,
+                                    "set GROQ_API_KEY in .env first",
+                                    "сначала задай GROQ_API_KEY в .env",
+                                )),
                                 true,
                             )
                             .await;
@@ -1096,7 +1197,11 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     ctx.tg
                         .answer_callback_query(
                             &cb.id,
-                            Some(&format!("mode → {}", target.label())),
+                            Some(&format!(
+                                "{} → {}",
+                                tr(lang, "mode", "режим"),
+                                target.label()
+                            )),
                             false,
                         )
                         .await;
@@ -1105,9 +1210,14 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                         .model
                         .as_deref()
                         .or(ctx.cfg.agy_model.as_deref())
-                        .unwrap_or("default");
-                    let note = format!("<i>switched to {}</i>", target.label());
+                        .unwrap_or(strings(lang).default_label);
+                    let note = format!(
+                        "<i>{} {}</i>",
+                        tr(lang, "switched to", "переключено на"),
+                        target.label()
+                    );
                     let (html, kb) = ui::render_mode_panel(
+                        lang,
                         sess.engine,
                         ctx.groq.is_configured(),
                         ctx.groq.chat_model(),
@@ -1129,7 +1239,8 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                         .await;
                     let sess = ctx.state.get_session(chat_id);
                     let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
-                    let (html, kb) = ui::render_agent(&ctx.cfg, &sess, &thread_key, timeout);
+                    let (html, kb) =
+                        ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
                     let _ = ctx
                         .tg
                         .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1140,7 +1251,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             if let Some(sec_str) = other.strip_prefix("limits:timeout:") {
                 if let Ok(secs) = sec_str.parse::<u64>() {
                     let notice = match ctx.usage.set_timeout_secs(Some(secs)) {
-                        Ok(_) => format!("timeout → {}s", secs),
+                        Ok(_) => format!("{} → {}s", tr(lang, "timeout", "таймаут"), secs),
                         Err(err) => err,
                     };
                     ctx.tg
@@ -1151,7 +1262,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     let daily_limit = ctx
                         .usage
                         .effective_daily_limit(ctx.cfg.agy_daily_token_limit);
-                    let (html, kb) = ui::render_limits(&today, timeout, daily_limit);
+                    let (html, kb) = ui::render_limits(lang, &today, timeout, daily_limit);
                     let _ = ctx
                         .tg
                         .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1164,9 +1275,14 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     let notice = match ctx.usage.set_daily_limit(Some(val)) {
                         Ok(_) => {
                             if val == 0 {
-                                "budget → unlimited".to_string()
+                                tr(lang, "budget → unlimited", "лимит → без лимита").to_string()
                             } else {
-                                format!("budget → {}/day", format_tokens(val))
+                                format!(
+                                    "{} → {}/{}",
+                                    tr(lang, "budget", "лимит"),
+                                    format_tokens(val),
+                                    tr(lang, "day", "день")
+                                )
                             }
                         }
                         Err(err) => err,
@@ -1179,7 +1295,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     let daily_limit = ctx
                         .usage
                         .effective_daily_limit(ctx.cfg.agy_daily_token_limit);
-                    let (html, kb) = ui::render_limits(&today, timeout, daily_limit);
+                    let (html, kb) = ui::render_limits(lang, &today, timeout, daily_limit);
                     let _ = ctx
                         .tg
                         .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1190,7 +1306,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             if let Some(name) = other.strip_prefix("thread:set:") {
                 ctx.set_pending_input(chat_id, topic_id, None).await;
                 let notice = match ctx.state.switch_or_create_thread(chat_id, name) {
-                    Ok((resolved, _)) => format!("thread → {}", resolved),
+                    Ok((resolved, _)) => format!("{} → {}", tr(lang, "thread", "тред"), resolved),
                     Err(err) => err,
                 };
                 ctx.tg
@@ -1198,7 +1314,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     .await;
                 let active = ctx.state.get_active_thread(chat_id);
                 let list = ctx.state.list_named_threads(chat_id);
-                let (html, kb) = ui::render_threads(&active, topic_id, &list, false);
+                let (html, kb) = ui::render_threads(lang, &active, topic_id, &list, false);
                 let _ = ctx
                     .tg
                     .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1210,9 +1326,9 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                 let notice = match ctx.state.delete_thread(chat_id, name) {
                     Ok(true) => {
                         ctx.clear_groq_history(chat_id, name).await;
-                        format!("deleted {}", name)
+                        format!("{} {}", tr(lang, "deleted", "удалён"), name)
                     }
-                    Ok(false) => "thread not found".to_string(),
+                    Ok(false) => tr(lang, "thread not found", "тред не найден").to_string(),
                     Err(err) => err,
                 };
                 ctx.tg
@@ -1220,7 +1336,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     .await;
                 let active = ctx.state.get_active_thread(chat_id);
                 let list = ctx.state.list_named_threads(chat_id);
-                let (html, kb) = ui::render_threads(&active, topic_id, &list, false);
+                let (html, kb) = ui::render_threads(lang, &active, topic_id, &list, false);
                 let _ = ctx
                     .tg
                     .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1232,7 +1348,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                 let page = page_str.parse::<usize>().unwrap_or(0);
                 ctx.tg.answer_callback_query(&cb.id, None, false).await;
                 let notes = ctx.list_notes();
-                let (html, kb) = ui::render_notes(&notes, page, None, false);
+                let (html, kb) = ui::render_notes(lang, &notes, page, None, false);
                 let _ = ctx
                     .tg
                     .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1254,18 +1370,18 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                             guard.delete(id)
                         };
                         match deleted {
-                            Ok(true) => format!("deleted #{}", id),
-                            Ok(false) => "note not found".to_string(),
+                            Ok(true) => format!("{} #{}", tr(lang, "deleted", "удалена"), id),
+                            Ok(false) => tr(lang, "note not found", "заметка не найдена").to_string(),
                             Err(err) => err,
                         }
                     }
-                    None => "invalid note id".to_string(),
+                    None => tr(lang, "invalid note id", "неверный ID заметки").to_string(),
                 };
                 ctx.tg
                     .answer_callback_query(&cb.id, Some(&notice), false)
                     .await;
                 let notes = ctx.list_notes();
-                let (html, kb) = ui::render_notes(&notes, page, None, false);
+                let (html, kb) = ui::render_notes(lang, &notes, page, None, false);
                 let _ = ctx
                     .tg
                     .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1281,10 +1397,10 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             if let Some(model_id) = other.strip_prefix("models:set:") {
                 let notice = if model_id == "__default__" {
                     let _ = ctx.state.set_model(chat_id, None);
-                    "model → default".to_string()
+                    tr(lang, "model → default", "модель → по умолчанию").to_string()
                 } else {
                     let _ = ctx.state.set_model(chat_id, Some(model_id.to_string()));
-                    format!("model → {}", model_id)
+                    format!("{} → {}", tr(lang, "model", "модель"), model_id)
                 };
                 ctx.tg
                     .answer_callback_query(&cb.id, Some(&notice), false)
@@ -1295,7 +1411,11 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
             if let Some(rest) = other.strip_prefix("rem:snooze:") {
                 let Some((preset, short_key)) = parse_snooze_callback(rest) else {
                     ctx.tg
-                        .answer_callback_query(&cb.id, Some("invalid snooze action"), false)
+                        .answer_callback_query(
+                            &cb.id,
+                            Some(tr(lang, "invalid snooze action", "неверное действие")),
+                            false,
+                        )
                         .await;
                     return;
                 };
@@ -1308,7 +1428,11 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                 };
                 if rem_text.is_empty() {
                     ctx.tg
-                        .answer_callback_query(&cb.id, Some("reminder text expired"), false)
+                        .answer_callback_query(
+                            &cb.id,
+                            Some(tr(lang, "reminder text expired", "текст напоминания устарел")),
+                            false,
+                        )
                         .await;
                     return;
                 }
@@ -1328,12 +1452,20 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                                 ctx.tg
                                     .answer_callback_query(
                                         &cb.id,
-                                        Some(&format!("snoozed → {}", local_str)),
+                                        Some(&format!(
+                                            "{} → {}",
+                                            tr(lang, "snoozed", "отложено"),
+                                            local_str
+                                        )),
                                         false,
                                     )
                                     .await;
-                                let (html, kb) =
-                                    ui::render_snoozed_reminder(&saved.text, saved.due_at, label);
+                                let (html, kb) = ui::render_snoozed_reminder(
+                                    lang,
+                                    &saved.text,
+                                    saved.due_at,
+                                    label,
+                                );
                                 let _ = ctx
                                     .tg
                                     .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1358,12 +1490,12 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     None => msg_text_fallback
                         .as_deref()
                         .and_then(extract_reminder_text_from_message)
-                        .unwrap_or_else(|| "reminder".to_string()),
+                        .unwrap_or_else(|| tr(lang, "reminder", "напоминание").to_string()),
                 };
                 ctx.tg
-                    .answer_callback_query(&cb.id, Some("done"), false)
+                    .answer_callback_query(&cb.id, Some(tr(lang, "done", "готово")), false)
                     .await;
-                let html = ui::render_dismissed_reminder(&rem_text);
+                let html = ui::render_dismissed_reminder(lang, &rem_text);
                 let _ = ctx
                     .tg
                     .edit_message_html(chat_id, message_id, &html, None)
@@ -1383,12 +1515,16 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                         None => false,
                     }
                 };
-                let notice = if removed { "removed" } else { "not found" };
+                let notice = if removed {
+                    tr(lang, "removed", "удалено")
+                } else {
+                    tr(lang, "not found", "не найдено")
+                };
                 ctx.tg
                     .answer_callback_query(&cb.id, Some(notice), false)
                     .await;
                 let items = ctx.list_reminders();
-                let (html, kb) = ui::render_queue(&items);
+                let (html, kb) = ui::render_queue(lang, &items);
                 let _ = ctx
                     .tg
                     .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1407,11 +1543,12 @@ async fn render_models_into(
     page: usize,
     force_refresh: bool,
 ) {
+    let lang = ctx.chat_lang(chat_id);
     let sess = ctx.state.get_session(chat_id);
     let cur = sess.model.as_deref().or(ctx.cfg.agy_model.as_deref());
     let (html, kb) = match ctx.fetch_models(force_refresh).await {
-        Ok(models) => ui::render_models(&models, cur, page, None),
-        Err(err) => ui::render_models(&[], cur, 0, Some(&err)),
+        Ok(models) => ui::render_models(lang, &models, cur, page, None),
+        Err(err) => ui::render_models(lang, &[], cur, 0, Some(&err)),
     };
     let _ = ctx
         .tg
@@ -1449,6 +1586,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
     let user_msg_id = msg.message_id;
     let topic_id = msg.topic_id();
     let thread_key = ctx.state.resolve_thread_key(chat_id, topic_id);
+    let lang = ctx.chat_lang(chat_id);
 
     if !has_attachment {
         if let Some((cmd, args)) = parse_command(text) {
@@ -1458,12 +1596,13 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     let (st, tel) = tokio::join!(ctx.veron.get_status(), ctx.collect_telemetry());
                     if args.eq_ignore_ascii_case("widget") || args.eq_ignore_ascii_case("hud") {
                         let widget_html = ui::render_status_widget_html(
+                            lang,
                             &st,
                             &tel,
                             ctx.started_at.elapsed().as_secs(),
                         );
                         let kb = InlineKeyboard::new(vec![vec![InlineButton::new(
-                            "{ console }",
+                            strings(lang).btn_console,
                             "nav:console",
                         )]]);
                         match ctx
@@ -1496,6 +1635,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         .usage
                         .effective_daily_limit(ctx.cfg.agy_daily_token_limit);
                     let (html, kb) = ui::render_console(
+                        lang,
                         &ctx.cfg,
                         &st,
                         &sess,
@@ -1513,31 +1653,90 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         .await;
                     return;
                 }
+                "/lang" | "/language" => {
+                    let trimmed = args.trim();
+                    if trimmed.is_empty() {
+                        let (html, kb) = ui::render_lang_panel(lang);
+                        let _ = ctx
+                            .tg
+                            .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
+                            .await;
+                    } else if trimmed.eq_ignore_ascii_case("toggle") {
+                        let target = lang.toggle();
+                        let _ = ctx.state.set_lang(chat_id, target);
+                        let (html, kb) = ui::render_lang_panel(target);
+                        let _ = ctx
+                            .tg
+                            .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
+                            .await;
+                    } else if let Some(target) = BotLang::parse(trimmed) {
+                        let _ = ctx.state.set_lang(chat_id, target);
+                        let (html, kb) = ui::render_lang_panel(target);
+                        let _ = ctx
+                            .tg
+                            .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
+                            .await;
+                    } else {
+                        let html = format!(
+                            "{}\n\n<i>{}</i>",
+                            hud_header(tr(lang, "lang", "язык")),
+                            tr(
+                                lang,
+                                "use <code>/lang en</code> or <code>/lang ru</code>",
+                                "используйте <code>/lang ru</code> или <code>/lang en</code>"
+                            )
+                        );
+                        let _ = ctx
+                            .tg
+                            .send_html_in_thread(chat_id, topic_id, &html, None)
+                            .await;
+                    }
+                    return;
+                }
                 "/limits" | "/usage" => {
                     let note: Option<String> = match parse_limits_args(args) {
                         LimitsAction::Show => None,
                         LimitsAction::Reset => match ctx.usage.reset_today() {
-                            Ok(()) => Some("<i>daily token counters reset</i>".to_string()),
+                            Ok(()) => Some(format!(
+                                "<i>{}</i>",
+                                tr(
+                                    lang,
+                                    "daily token counters reset",
+                                    "дневные счётчики токенов сброшены"
+                                )
+                            )),
                             Err(err) => Some(format!("<code>error</code> {}", escape_html(&err))),
                         },
                         LimitsAction::SetTimeout(raw) => {
                             let res = if raw.eq_ignore_ascii_case("default")
                                 || raw.eq_ignore_ascii_case("reset")
                             {
-                                ctx.usage
-                                    .set_timeout_secs(None)
-                                    .map(|_| format!("default ({}s)", ctx.cfg.agy_timeout_secs))
+                                ctx.usage.set_timeout_secs(None).map(|_| {
+                                    format!(
+                                        "{} ({}s)",
+                                        strings(lang).default_label,
+                                        ctx.cfg.agy_timeout_secs
+                                    )
+                                })
                             } else {
                                 match raw.trim_end_matches('s').parse::<u64>() {
                                     Ok(secs) => ctx
                                         .usage
                                         .set_timeout_secs(Some(secs))
                                         .map(|_| format!("{}s", secs)),
-                                    Err(_) => Err(format!("Invalid timeout value: {}", raw)),
+                                    Err(_) => Err(format!(
+                                        "{}: {}",
+                                        tr(lang, "Invalid timeout value", "Неверный таймаут"),
+                                        raw
+                                    )),
                                 }
                             };
                             Some(match res {
-                                Ok(val) => format!("<i>timeout → {}</i>", escape_html(&val)),
+                                Ok(val) => format!(
+                                    "<i>{} → {}</i>",
+                                    tr(lang, "timeout", "таймаут"),
+                                    escape_html(&val)
+                                ),
                                 Err(err) => format!("<code>error</code> {}", escape_html(&err)),
                             })
                         }
@@ -1545,11 +1744,17 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                             let res = if raw.eq_ignore_ascii_case("default") {
                                 ctx.usage.set_daily_limit(None).map(|_| {
                                     if ctx.cfg.agy_daily_token_limit == 0 {
-                                        "default (unlimited)".to_string()
+                                        format!(
+                                            "{} ({})",
+                                            strings(lang).default_label,
+                                            strings(lang).unlimited_label
+                                        )
                                     } else {
                                         format!(
-                                            "default ({}/day)",
-                                            format_tokens(ctx.cfg.agy_daily_token_limit)
+                                            "{} ({}/{})",
+                                            strings(lang).default_label,
+                                            format_tokens(ctx.cfg.agy_daily_token_limit),
+                                            tr(lang, "day", "день")
                                         )
                                     }
                                 })
@@ -1557,15 +1762,23 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 parse_token_budget(raw).and_then(|val| {
                                     ctx.usage.set_daily_limit(Some(val)).map(|_| {
                                         if val == 0 {
-                                            "unlimited".to_string()
+                                            strings(lang).unlimited_label.to_string()
                                         } else {
-                                            format!("{}/day", format_tokens(val))
+                                            format!(
+                                                "{}/{}",
+                                                format_tokens(val),
+                                                tr(lang, "day", "день")
+                                            )
                                         }
                                     })
                                 })
                             };
                             Some(match res {
-                                Ok(val) => format!("<i>budget → {}</i>", escape_html(&val)),
+                                Ok(val) => format!(
+                                    "<i>{} → {}</i>",
+                                    tr(lang, "budget", "бюджет"),
+                                    escape_html(&val)
+                                ),
                                 Err(err) => format!("<code>error</code> {}", escape_html(&err)),
                             })
                         }
@@ -1575,7 +1788,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     let daily_limit = ctx
                         .usage
                         .effective_daily_limit(ctx.cfg.agy_daily_token_limit);
-                    let (panel, kb) = ui::render_limits(&today, timeout, daily_limit);
+                    let (panel, kb) = ui::render_limits(lang, &today, timeout, daily_limit);
                     let html = match note {
                         Some(n) => format!("{}\n\n{}", panel, n),
                         None => panel,
@@ -1587,7 +1800,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     return;
                 }
                 "/help" => {
-                    let (html, kb) = ui::render_help();
+                    let (html, kb) = ui::render_help(lang, ctx.cfg.telegram_topics_enabled);
                     let _ = ctx
                         .tg
                         .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -1599,7 +1812,8 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         ThreadsAction::Show => {
                             let active = ctx.state.get_active_thread(chat_id);
                             let list = ctx.state.list_named_threads(chat_id);
-                            let (html, kb) = ui::render_threads(&active, topic_id, &list, false);
+                            let (html, kb) =
+                                ui::render_threads(lang, &active, topic_id, &list, false);
                             let _ = ctx
                                 .tg
                                 .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -1608,11 +1822,15 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         ThreadsAction::Switch(raw_name) => {
                             match ctx.state.switch_or_create_thread(chat_id, raw_name) {
                                 Ok((name, created)) => {
-                                    let verb = if created { "created" } else { "switched" };
+                                    let verb = if created {
+                                        tr(lang, "created", "создан")
+                                    } else {
+                                        tr(lang, "switched", "переключено")
+                                    };
                                     let active = ctx.state.get_active_thread(chat_id);
                                     let list = ctx.state.list_named_threads(chat_id);
                                     let (panel, kb) =
-                                        ui::render_threads(&active, topic_id, &list, false);
+                                        ui::render_threads(lang, &active, topic_id, &list, false);
                                     let html = format!(
                                         "{}\n\n<i>{} → {}</i>",
                                         panel,
@@ -1660,16 +1878,18 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 Ok(Some(prev)) => {
                                     let short: String = prev.chars().take(8).collect();
                                     format!(
-                                        "{}\n\n<code>thread  </code> <code>{}</code> cleared (<code>{}</code>)",
+                                        "{}\n\n<code>thread  </code> <code>{}</code> {} (<code>{}</code>)",
                                         hud_header("threads"),
                                         escape_html(&key),
+                                        tr(lang, "cleared", "очищен"),
                                         escape_html(&short)
                                     )
                                 }
                                 Ok(None) => format!(
-                                    "{}\n\n<code>thread  </code> <code>{}</code> ready (fresh)",
+                                    "{}\n\n<code>thread  </code> <code>{}</code> {}",
                                     hud_header("threads"),
-                                    escape_html(&key)
+                                    escape_html(&key),
+                                    tr(lang, "ready (fresh)", "готов (новый)")
                                 ),
                                 Err(err) => format!(
                                     "{}\n\n<code>error</code> {}",
@@ -1696,13 +1916,19 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                     let active = ctx.state.get_active_thread(chat_id);
                                     let list = ctx.state.list_named_threads(chat_id);
                                     let (panel, kb) =
-                                        ui::render_threads(&active, topic_id, &list, false);
+                                        ui::render_threads(lang, &active, topic_id, &list, false);
                                     let note = if removed {
-                                        format!("<i>removed {}</i>", escape_html(raw_name))
+                                        format!(
+                                            "<i>{} {}</i>",
+                                            tr(lang, "removed", "удалён"),
+                                            escape_html(raw_name)
+                                        )
                                     } else {
                                         format!(
-                                            "<i>thread '{}' not found</i>",
-                                            escape_html(raw_name)
+                                            "<i>{} '{}' {}</i>",
+                                            tr(lang, "thread", "тред"),
+                                            escape_html(raw_name),
+                                            tr(lang, "not found", "не найден")
                                         )
                                     };
                                     let html = format!("{}\n\n{}", panel, note);
@@ -1728,11 +1954,32 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     return;
                 }
                 "/topic" => {
+                    if !ctx.cfg.telegram_topics_enabled {
+                        let html = format!(
+                            "{}\n\n<i>{}</i>",
+                            hud_header("topic"),
+                            tr(
+                                lang,
+                                "Telegram topics are disabled (set <code>TELEGRAM_TOPICS_ENABLED=true</code> in .env to enable, or use <code>/threads</code>).",
+                                "Топики Telegram отключены (включите <code>TELEGRAM_TOPICS_ENABLED=true</code> в .env или используйте <code>/threads</code>)."
+                            )
+                        );
+                        let _ = ctx
+                            .tg
+                            .send_html_in_thread(chat_id, topic_id, &html, None)
+                            .await;
+                        return;
+                    }
                     let topic_name = args.trim();
                     if topic_name.is_empty() {
                         let html = format!(
-                            "{}\n\n<code>usage   </code> <code>/topic &lt;name&gt;</code>\n<i>creates a new private-chat forum topic with an isolated agent session</i>",
-                            hud_header("topic")
+                            "{}\n\n<code>usage   </code> <code>/topic &lt;name&gt;</code>\n<i>{}</i>",
+                            hud_header("topic"),
+                            tr(
+                                lang,
+                                "creates a new private-chat forum topic with an isolated agent session",
+                                "создаёт новый топик в чате с изолированной сессией агента"
+                            )
                         );
                         let _ = ctx
                             .tg
@@ -1743,10 +1990,15 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     match ctx.tg.create_forum_topic(chat_id, topic_name).await {
                         Ok(topic) => {
                             let welcome = format!(
-                                "{}\n\n<code>topic   </code> <b>{}</b>\n<code>thread  </code> <code>topic:{}</code>\n<i>isolated session ready — send messages here</i>",
+                                "{}\n\n<code>topic   </code> <b>{}</b>\n<code>thread  </code> <code>topic:{}</code>\n<i>{}</i>",
                                 hud_header("topic"),
                                 escape_html(&topic.name),
-                                topic.message_thread_id
+                                topic.message_thread_id,
+                                tr(
+                                    lang,
+                                    "isolated session ready — send messages here",
+                                    "изолированная сессия готова — пишите сообщения сюда"
+                                )
                             );
                             let _ = ctx
                                 .tg
@@ -1758,8 +2010,9 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 )
                                 .await;
                             let confirm = format!(
-                                "{}\n\n▸ created topic <b>{}</b> (<code>#{}</code>)",
+                                "{}\n\n▸ {} <b>{}</b> (<code>#{}</code>)",
                                 hud_header("topic"),
+                                tr(lang, "created topic", "создан топик"),
                                 escape_html(&topic.name),
                                 topic.message_thread_id
                             );
@@ -1770,9 +2023,14 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         }
                         Err(err) => {
                             let html = format!(
-                                "{}\n\n<code>error</code> {}\n<i>tip: private-chat topics require Bot API 9.4+ and topic mode enabled</i>",
+                                "{}\n\n<code>error</code> {}\n<i>{}</i>",
                                 hud_header("topic // error"),
-                                escape_html(&err)
+                                escape_html(&err),
+                                tr(
+                                    lang,
+                                    "tip: private-chat topics require Bot API 9.4+ and topic mode enabled",
+                                    "подсказка: топики в личном чате требуют Bot API 9.4+ и включённый режим топиков"
+                                )
                             );
                             let _ = ctx
                                 .tg
@@ -1785,9 +2043,17 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 "/cancel" | "/stop" => {
                     let cancelled = ctx.cancel_active(chat_id, &thread_key).await;
                     let body = if cancelled {
-                        format!("{}\n\n▸ <code>abort signal sent</code>", hud_header("exec"))
+                        format!(
+                            "{}\n\n▸ <code>{}</code>",
+                            hud_header("exec"),
+                            tr(lang, "abort signal sent", "сигнал остановки отправлен")
+                        )
                     } else {
-                        format!("{}\n\n<i>no active request</i>", hud_header("exec"))
+                        format!(
+                            "{}\n\n<i>{}</i>",
+                            hud_header("exec"),
+                            tr(lang, "no active request", "нет активного запроса")
+                        )
                     };
                     let _ = ctx
                         .tg
@@ -1801,17 +2067,19 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         Ok(Some(prev)) => {
                             let short: String = prev.chars().take(8).collect();
                             format!(
-                                "{}\n\n<code>thread  </code> <code>{}</code>\n<code>session </code> cleared (<code>{}</code>)",
+                                "{}\n\n<code>thread  </code> <code>{}</code>\n<code>session </code> {} (<code>{}</code>)",
                                 hud_header("agent"),
                                 escape_html(&thread_key),
+                                tr(lang, "cleared", "очищена"),
                                 escape_html(&short)
                             )
                         }
                         Ok(None) => {
                             format!(
-                                "{}\n\n<code>thread  </code> <code>{}</code>\n<code>session </code> ready (fresh)",
+                                "{}\n\n<code>thread  </code> <code>{}</code>\n<code>session </code> {}",
                                 hud_header("agent"),
-                                escape_html(&thread_key)
+                                escape_html(&thread_key),
+                                tr(lang, "ready (fresh)", "готова (новая)")
                             )
                         }
                         Err(err) => {
@@ -1833,8 +2101,8 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         let sess = ctx.state.get_session(chat_id);
                         let cur = sess.model.as_deref().or(ctx.cfg.agy_model.as_deref());
                         let (html, kb) = match ctx.fetch_models(false).await {
-                            Ok(models) => ui::render_models(&models, cur, 0, None),
-                            Err(err) => ui::render_models(&[], cur, 0, Some(&err)),
+                            Ok(models) => ui::render_models(lang, &models, cur, 0, None),
+                            Err(err) => ui::render_models(lang, &[], cur, 0, Some(&err)),
                         };
                         let _ = ctx
                             .tg
@@ -1845,8 +2113,9 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     {
                         let _ = ctx.state.set_model(chat_id, None);
                         let html = format!(
-                            "{}\n\n<code>model   </code> <code>default</code>",
-                            hud_header("agent")
+                            "{}\n\n<code>model   </code> <code>{}</code>",
+                            hud_header("agent"),
+                            strings(lang).default_label
                         );
                         let _ = ctx
                             .tg
@@ -1872,7 +2141,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         .model
                         .as_deref()
                         .or(ctx.cfg.agy_model.as_deref())
-                        .unwrap_or("default");
+                        .unwrap_or(strings(lang).default_label);
                     let (new_engine, note) = match parse_mode_args(args) {
                         ModeAction::Status => (sess.engine, None),
                         ModeAction::Toggle => {
@@ -1880,16 +2149,24 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                             if target == ChatEngine::Groq && !ctx.groq.is_configured() {
                                 (
                                     ChatEngine::Agy,
-                                    Some(
-                                        "<i>GROQ_API_KEY is not set — staying on AGY</i>"
-                                            .to_string(),
-                                    ),
+                                    Some(format!(
+                                        "<i>{}</i>",
+                                        tr(
+                                            lang,
+                                            "GROQ_API_KEY is not set — staying on AGY",
+                                            "GROQ_API_KEY не задан — остаёмся на AGY"
+                                        )
+                                    )),
                                 )
                             } else {
                                 let _ = ctx.state.set_engine(chat_id, target);
                                 (
                                     target,
-                                    Some(format!("<i>switched to {}</i>", target.label())),
+                                    Some(format!(
+                                        "<i>{} {}</i>",
+                                        tr(lang, "switched to", "переключено на"),
+                                        target.label()
+                                    )),
                                 )
                             }
                         }
@@ -1897,22 +2174,43 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                             if target == ChatEngine::Groq && !ctx.groq.is_configured() {
                                 (
                                     sess.engine,
-                                    Some("<i>GROQ_API_KEY is not set in .env</i>".to_string()),
+                                    Some(format!(
+                                        "<i>{}</i>",
+                                        tr(
+                                            lang,
+                                            "GROQ_API_KEY is not set in .env",
+                                            "GROQ_API_KEY не задан в .env"
+                                        )
+                                    )),
                                 )
                             } else {
                                 let _ = ctx.state.set_engine(chat_id, target);
-                                (target, Some(format!("<i>mode → {}</i>", target.label())))
+                                (
+                                    target,
+                                    Some(format!(
+                                        "<i>{} → {}</i>",
+                                        tr(lang, "mode", "режим"),
+                                        target.label()
+                                    )),
+                                )
                             }
                         }
                         ModeAction::Invalid(bad) => (
                             sess.engine,
                             Some(format!(
-                                "<i>unknown mode '{}' — use agy, groq, or status</i>",
-                                escape_html(bad)
+                                "<i>{} '{}' — {}</i>",
+                                tr(lang, "unknown mode", "неизвестный режим"),
+                                escape_html(bad),
+                                tr(
+                                    lang,
+                                    "use agy, groq, or status",
+                                    "используйте agy, groq или status"
+                                )
                             )),
                         ),
                     };
                     let (html, kb) = ui::render_mode_panel(
+                        lang,
                         new_engine,
                         ctx.groq.is_configured(),
                         ctx.groq.chat_model(),
@@ -1929,7 +2227,8 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     if args.is_empty() {
                         let sess = ctx.state.get_session(chat_id);
                         let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
-                        let (html, kb) = ui::render_agent(&ctx.cfg, &sess, &thread_key, timeout);
+                        let (html, kb) =
+                            ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
                         let _ = ctx
                             .tg
                             .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -1939,9 +2238,10 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     {
                         let _ = ctx.state.set_effort(chat_id, None);
                         let html = format!(
-                            "{}\n\n<code>effort  </code> <code>{}</code> (default)",
+                            "{}\n\n<code>effort  </code> <code>{}</code> ({})",
                             hud_header("agent"),
-                            escape_html(&ctx.cfg.agy_effort)
+                            escape_html(&ctx.cfg.agy_effort),
+                            strings(lang).default_label
                         );
                         let _ = ctx
                             .tg
@@ -1962,8 +2262,13 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 .await;
                         } else {
                             let html = format!(
-                                "{}\n\n<i>valid values: low · medium · high · default</i>",
-                                hud_header("agent")
+                                "{}\n\n<i>{}</i>",
+                                hud_header("agent"),
+                                tr(
+                                    lang,
+                                    "valid values: low · medium · high · default",
+                                    "допустимые значения: low · medium · high · default"
+                                )
                             );
                             let _ = ctx
                                 .tg
@@ -2025,7 +2330,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 }
                 "/veron" => {
                     let (st, sessions) = ctx.veron.fetch_dashboard().await;
-                    let (html, kb) = ui::render_pc(&st, sessions.as_deref(), None);
+                    let (html, kb) = ui::render_pc(lang, &st, sessions.as_deref(), None);
                     let _ = ctx
                         .tg
                         .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2035,10 +2340,14 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 "/clip" => {
                     if args.is_empty() {
                         let (html, kb) = match ctx.veron.get_clipboard().await {
-                            Ok(clip) => ui::render_clipboard(Some(&clip), None, false),
+                            Ok(clip) => ui::render_clipboard(lang, Some(&clip), None, false),
                             Err(err) => {
-                                let note = format!("<i>clipboard error: {}</i>", escape_html(&err));
-                                ui::render_clipboard(None, Some(&note), false)
+                                let note = format!(
+                                    "<i>{}: {}</i>",
+                                    tr(lang, "clipboard error", "ошибка буфера"),
+                                    escape_html(&err)
+                                );
+                                ui::render_clipboard(lang, None, Some(&note), false)
                             }
                         };
                         let _ = ctx
@@ -2047,14 +2356,24 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                             .await;
                     } else {
                         let (html, kb) = match ctx.veron.set_clipboard(args).await {
-                            Ok(()) => ui::render_clipboard(
-                                Some(args),
-                                Some("<i>copied to pc clipboard</i>"),
-                                false,
-                            ),
+                            Ok(()) => {
+                                let note = format!(
+                                    "<i>{}</i>",
+                                    tr(
+                                        lang,
+                                        "copied to pc clipboard",
+                                        "скопировано в буфер ПК"
+                                    )
+                                );
+                                ui::render_clipboard(lang, Some(args), Some(&note), false)
+                            }
                             Err(err) => {
-                                let note = format!("<i>clipboard error: {}</i>", escape_html(&err));
-                                ui::render_clipboard(None, Some(&note), false)
+                                let note = format!(
+                                    "<i>{}: {}</i>",
+                                    tr(lang, "clipboard error", "ошибка буфера"),
+                                    escape_html(&err)
+                                );
+                                ui::render_clipboard(lang, None, Some(&note), false)
                             }
                         };
                         let _ = ctx
@@ -2067,7 +2386,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 "/pc" => {
                     if args.is_empty() {
                         let (st, sessions) = ctx.veron.fetch_dashboard().await;
-                        let (html, kb) = ui::render_pc(&st, sessions.as_deref(), None);
+                        let (html, kb) = ui::render_pc(lang, &st, sessions.as_deref(), None);
                         let _ = ctx
                             .tg
                             .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2080,7 +2399,11 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     match ctx.veron.exec_powershell(args, 25, None).await {
                         Ok(out) => {
                             let body = if out.trim().is_empty() {
-                                format!("{}\n\n<i>(empty output)</i>", hud_header("pc // exec"))
+                                format!(
+                                    "{}\n\n<i>{}</i>",
+                                    hud_header("pc // exec"),
+                                    tr(lang, "(empty output)", "(пустой вывод)")
+                                )
                             } else {
                                 let snippet: String = out.chars().take(3500).collect();
                                 format!(
@@ -2132,7 +2455,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         ctx.veron
                             .open_url(args)
                             .await
-                            .map(|_| "opened url".to_string())
+                            .map(|_| tr(lang, "opened url", "ссылка открыта").to_string())
                     } else {
                         match crate::veron_client::build_safe_start_process_ps(args, "launched") {
                             Ok(ps) => ctx.veron.exec_powershell(&ps, 15, None).await,
@@ -2182,7 +2505,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         };
                         match add_res {
                             Ok(note) => {
-                                let (html, kb) = ui::render_note_saved(&note);
+                                let (html, kb) = ui::render_note_saved(lang, &note);
                                 let _ = ctx
                                     .tg
                                     .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2204,7 +2527,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         ctx.set_pending_input(chat_id, topic_id, Some(PendingInput::Note))
                             .await;
                         let notes = ctx.list_notes();
-                        let (html, kb) = ui::render_notes(&notes, 0, None, true);
+                        let (html, kb) = ui::render_notes(lang, &notes, 0, None, true);
                         let _ = ctx
                             .tg
                             .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2216,7 +2539,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     match parse_notes_args(args) {
                         NotesAction::List => {
                             let notes = ctx.list_notes();
-                            let (html, kb) = ui::render_notes(&notes, 0, None, false);
+                            let (html, kb) = ui::render_notes(lang, &notes, 0, None, false);
                             let _ = ctx
                                 .tg
                                 .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2227,7 +2550,8 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 let guard = ctx.notes.lock().unwrap_or_else(|e| e.into_inner());
                                 guard.search(query)
                             };
-                            let (html, kb) = ui::render_notes(&matches, 0, Some(query), false);
+                            let (html, kb) =
+                                ui::render_notes(lang, &matches, 0, Some(query), false);
                             let _ = ctx
                                 .tg
                                 .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2239,14 +2563,23 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 guard.delete(id)
                             };
                             let notice = match deleted {
-                                Ok(true) => format!("<i>deleted #{}</i>", id),
-                                Ok(false) => format!("<i>note #{} not found</i>", id),
+                                Ok(true) => format!(
+                                    "<i>{} #{}</i>",
+                                    tr(lang, "deleted", "удалена"),
+                                    id
+                                ),
+                                Ok(false) => format!(
+                                    "<i>{} #{} {}</i>",
+                                    tr(lang, "note", "заметка"),
+                                    id,
+                                    tr(lang, "not found", "не найдена")
+                                ),
                                 Err(err) => {
                                     format!("<code>error</code> {}", escape_html(&err))
                                 }
                             };
                             let notes = ctx.list_notes();
-                            let (panel, kb) = ui::render_notes(&notes, 0, None, false);
+                            let (panel, kb) = ui::render_notes(lang, &notes, 0, None, false);
                             let html = format!("{}\n\n{}", panel, notice);
                             let _ = ctx
                                 .tg
@@ -2255,9 +2588,11 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                         }
                         NotesAction::InvalidDelete(raw) => {
                             let html = format!(
-                                "{}\n\n<code>error</code> invalid note id '{}'. Example: <code>/notes del 3</code>",
+                                "{}\n\n<code>error</code> {} '{}'. {}: <code>/notes del 3</code>",
                                 hud_header("notes"),
-                                escape_html(raw)
+                                tr(lang, "invalid note id", "неверный номер заметки"),
+                                escape_html(raw),
+                                tr(lang, "Example", "Пример")
                             );
                             let _ = ctx
                                 .tg
@@ -2269,7 +2604,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 }
                 "/reminders" => {
                     let items = ctx.list_reminders();
-                    let (html, kb) = ui::render_queue(&items);
+                    let (html, kb) = ui::render_queue(lang, &items);
                     let _ = ctx
                         .tg
                         .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2279,7 +2614,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 "/remind" => {
                     if args.is_empty() {
                         let items = ctx.list_reminders();
-                        let (html, kb) = ui::render_queue(&items);
+                        let (html, kb) = ui::render_queue(lang, &items);
                         let _ = ctx
                             .tg
                             .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2296,11 +2631,13 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 Ok(_) => {
                                     let local = due.with_timezone(&Local);
                                     let html = format!(
-                                    "{}\n\n<code>due     </code> <code>{}</code>\n<code>task    </code> {}",
-                                    hud_header("queue // added"),
-                                    local.format("%d.%m %H:%M"),
-                                    escape_html(&body)
-                                );
+                                        "{}\n\n<code>{}</code> <code>{}</code>\n<code>{}</code> {}",
+                                        hud_header(tr(lang, "queue // added", "очередь // добавлено")),
+                                        tr(lang, "due     ", "срок    "),
+                                        local.format("%d.%m %H:%M"),
+                                        tr(lang, "task    ", "задача  "),
+                                        escape_html(&body)
+                                    );
                                     let _ = ctx
                                         .tg
                                         .send_html_in_thread(chat_id, topic_id, &html, None)
@@ -2342,10 +2679,15 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 PendingInput::ThreadName => {
                     match ctx.state.switch_or_create_thread(chat_id, text) {
                         Ok((name, created)) => {
-                            let verb = if created { "created" } else { "switched" };
+                            let verb = if created {
+                                tr(lang, "created", "создан")
+                            } else {
+                                tr(lang, "switched", "переключено")
+                            };
                             let active = ctx.state.get_active_thread(chat_id);
                             let list = ctx.state.list_named_threads(chat_id);
-                            let (panel, kb) = ui::render_threads(&active, topic_id, &list, false);
+                            let (panel, kb) =
+                                ui::render_threads(lang, &active, topic_id, &list, false);
                             let html =
                                 format!("{}\n\n<i>{} → {}</i>", panel, verb, escape_html(&name));
                             let _ = ctx
@@ -2373,7 +2715,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                     };
                     match add_res {
                         Ok(note) => {
-                            let (html, kb) = ui::render_note_saved(&note);
+                            let (html, kb) = ui::render_note_saved(lang, &note);
                             let _ = ctx
                                 .tg
                                 .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2394,14 +2736,20 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                 }
                 PendingInput::Clipboard => {
                     let (html, kb) = match ctx.veron.set_clipboard(text).await {
-                        Ok(()) => ui::render_clipboard(
-                            Some(text),
-                            Some("<i>copied to pc clipboard</i>"),
-                            false,
-                        ),
+                        Ok(()) => {
+                            let note = format!(
+                                "<i>{}</i>",
+                                tr(lang, "copied to pc clipboard", "скопировано в буфер ПК")
+                            );
+                            ui::render_clipboard(lang, Some(text), Some(&note), false)
+                        }
                         Err(err) => {
-                            let note = format!("<i>clipboard error: {}</i>", escape_html(&err));
-                            ui::render_clipboard(None, Some(&note), false)
+                            let note = format!(
+                                "<i>{}: {}</i>",
+                                tr(lang, "clipboard error", "ошибка буфера"),
+                                escape_html(&err)
+                            );
+                            ui::render_clipboard(lang, None, Some(&note), false)
                         }
                     };
                     let _ = ctx
@@ -2602,6 +2950,7 @@ async fn handle_voice_or_audio_message(ctx: Arc<DaemonContext>, msg: TgMessage, 
     let chat_id = msg.chat.id;
     let user_msg_id = msg.message_id;
     let topic_id = msg.topic_id();
+    let lang = ctx.chat_lang(chat_id);
 
     let (file_id, file_size, duration, raw_filename, mime_type, is_voice_note) =
         if let Some(ref voice) = msg.voice {
@@ -2635,8 +2984,13 @@ async fn handle_voice_or_audio_message(ctx: Arc<DaemonContext>, msg: TgMessage, 
 
     if !ctx.groq.is_configured() {
         let html = format!(
-            "{}\n\n<i>transcription unavailable — set GROQ_API_KEY in .env</i>",
-            hud_header(kind_tag)
+            "{}\n\n<i>{}</i>",
+            hud_header(kind_tag),
+            tr(
+                lang,
+                "transcription unavailable — set GROQ_API_KEY in .env",
+                "распознавание недоступно — задайте GROQ_API_KEY в .env"
+            )
         );
         let _ = ctx
             .tg
@@ -2649,10 +3003,14 @@ async fn handle_voice_or_audio_message(ctx: Arc<DaemonContext>, msg: TgMessage, 
     if let Some(size) = file_size {
         if size > max_bytes {
             let html = format!(
-                "{}\n\n<code>error</code> Audio file too large ({} bytes, limit {} bytes)",
+                "{}\n\n<code>error</code> {} ({} {}, {} {} {})",
                 hud_header(err_tag),
+                tr(lang, "Audio file too large", "Аудиофайл слишком большой"),
                 size,
-                max_bytes
+                tr(lang, "bytes", "байт"),
+                tr(lang, "limit", "лимит"),
+                max_bytes,
+                tr(lang, "bytes", "байт")
             );
             let _ = ctx
                 .tg
@@ -2723,7 +3081,11 @@ async fn handle_voice_or_audio_message(ctx: Arc<DaemonContext>, msg: TgMessage, 
         ctx.tg
             .set_message_reaction(chat_id, user_msg_id, None)
             .await;
-        let html = format!("{}\n\n<i>no speech detected</i>", hud_header(kind_tag));
+        let html = format!(
+            "{}\n\n<i>{}</i>",
+            hud_header(kind_tag),
+            tr(lang, "no speech detected", "речь не обнаружена")
+        );
         let _ = ctx
             .tg
             .send_html_in_thread(chat_id, topic_id, &html, None)
@@ -2749,7 +3111,7 @@ async fn handle_voice_or_audio_message(ctx: Arc<DaemonContext>, msg: TgMessage, 
             .await;
         match add_res {
             Ok(note) => {
-                let (html, kb) = ui::render_note_saved(&note);
+                let (html, kb) = ui::render_note_saved(lang, &note);
                 let _ = ctx
                     .tg
                     .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2901,14 +3263,20 @@ async fn handle_agent_prompt(
     has_attachment: bool,
 ) {
     let thread_key = ctx.state.resolve_thread_key(chat_id, topic_id);
+    let lang = ctx.chat_lang(chat_id);
     let initial_engine = ctx.state.get_session(chat_id).engine;
     let use_groq =
         initial_engine == ChatEngine::Groq && ctx.groq.is_configured() && !has_attachment;
 
     if !use_groq && ctx.cfg.agy_bin.is_none() {
         let html = format!(
-            "{}\n\n<i>bridge-only mode — set AGY_BIN in .env or use /help</i>",
-            hud_header("agent")
+            "{}\n\n<i>{}</i>",
+            hud_header("agent"),
+            tr(
+                lang,
+                "bridge-only mode — set AGY_BIN in .env or use /help",
+                "режим только-мост — задайте AGY_BIN в .env или откройте /help"
+            )
         );
         let _ = ctx
             .tg
@@ -2919,12 +3287,22 @@ async fn handle_agent_prompt(
 
     if let Err(exceeded) = ctx.usage.check_budget(ctx.cfg.agy_daily_token_limit) {
         let html = format!(
-            "{}\n\n<code>budget  </code> <code>{}</code> / <code>{}</code> reached\n<i>raise or reset the daily limit in /limits</i>",
-            hud_header("limits // exceeded"),
+            "{}\n\n<code>{}</code> <code>{}</code> / <code>{}</code> {}\n<i>{}</i>",
+            hud_header(tr(lang, "limits // exceeded", "лимиты // превышены")),
+            tr(lang, "budget  ", "бюджет  "),
             format_tokens(exceeded.used),
-            format_tokens(exceeded.limit)
+            format_tokens(exceeded.limit),
+            tr(lang, "reached", "исчерпан"),
+            tr(
+                lang,
+                "raise or reset the daily limit in /limits",
+                "поднимите или сбросьте дневной лимит в /limits"
+            )
         );
-        let kb = InlineKeyboard::new(vec![vec![InlineButton::new("{ limits }", "nav:limits")]]);
+        let kb = InlineKeyboard::new(vec![vec![InlineButton::new(
+            strings(lang).btn_limits,
+            "nav:limits",
+        )]]);
         let _ = ctx
             .tg
             .send_html_in_thread(chat_id, topic_id, &html, Some(&kb))
@@ -2948,7 +3326,7 @@ async fn handle_agent_prompt(
             if let Some(mid) = user_msg_id {
                 ctx.tg.set_message_reaction(chat_id, mid, Some("👀")).await;
             }
-            let (q_html, q_kb) = ui::render_queued_status(&thread_key, pos);
+            let (q_html, q_kb) = ui::render_queued_status(lang, &thread_key, pos);
             queued_msg_id = ctx
                 .tg
                 .send_html_in_thread(chat_id, topic_id, &q_html, Some(&q_kb))
@@ -2988,8 +3366,13 @@ async fn handle_agent_prompt(
             ctx.tg.set_message_reaction(chat_id, mid, None).await;
         }
         let html = format!(
-            "{}\n\n<i>bridge-only mode — set AGY_BIN in .env or use /help</i>",
-            hud_header("agent")
+            "{}\n\n<i>{}</i>",
+            hud_header("agent"),
+            tr(
+                lang,
+                "bridge-only mode — set AGY_BIN in .env or use /help",
+                "режим только-мост — задайте AGY_BIN в .env или откройте /help"
+            )
         );
         let _ = ctx
             .tg
@@ -3067,7 +3450,7 @@ async fn handle_agent_prompt(
 
     if draft_id.is_none() {
         let (init_html, init_kb) =
-            ui::render_exec_progress(&AgyProgress::Thinking { elapsed_secs: 0 });
+            ui::render_exec_progress(lang, &AgyProgress::Thinking { elapsed_secs: 0 });
         status_msg_id = if let Some(mid) = queued_msg_id {
             let _ = ctx
                 .tg
@@ -3189,7 +3572,7 @@ async fn handle_agent_prompt(
                     latest = newer;
                 }
             }
-            let (html, kb) = ui::render_exec_progress(&latest);
+            let (html, kb) = ui::render_exec_progress(lang, &latest);
             if html != last_rendered {
                 let _ = progress_tg
                     .edit_message_html(chat_id, mid, &html, Some(&kb))
@@ -3242,8 +3625,10 @@ async fn handle_agent_prompt(
                 let partial = res.response.trim();
                 if draft_id.is_some() && !partial.is_empty() {
                     let preserved = format!(
-                        "{}\n\n_⏹ Generation stopped after {}s_",
-                        partial, res.duration_secs
+                        "{}\n\n_⏹ {} {}s_",
+                        partial,
+                        tr(lang, "Generation stopped after", "Генерация остановлена через"),
+                        res.duration_secs
                     );
                     let _ = ctx
                         .tg
@@ -3251,8 +3636,9 @@ async fn handle_agent_prompt(
                         .await;
                 } else {
                     let html = format!(
-                        "{}\n\n<i>aborted after {}s</i>",
-                        hud_header("aborted"),
+                        "{}\n\n<i>{} {}s</i>",
+                        hud_header(tr(lang, "aborted", "прервано")),
+                        tr(lang, "aborted after", "прервано через"),
                         res.duration_secs
                     );
                     if let Some(mid) = status_msg_id {
@@ -3301,7 +3687,11 @@ async fn handle_agent_prompt(
                     .await;
             } else if !res.stderr.is_empty() {
                 let tip = if req.conversation_id.is_some() {
-                    "\n\n<i>tip: use /new to reset active thread</i>"
+                    tr(
+                        lang,
+                        "\n\n<i>tip: use /new to reset active thread</i>",
+                        "\n\n<i>подсказка: используйте /new для сброса активного треда</i>",
+                    )
                 } else {
                     ""
                 };
@@ -3322,8 +3712,9 @@ async fn handle_agent_prompt(
                     .map(|c| c.to_string())
                     .unwrap_or_else(|| "unknown".to_string());
                 let html = format!(
-                    "{}\n\n<i>no output (exit {})</i>",
+                    "{}\n\n<i>{} (exit {})</i>",
                     hud_header("agent"),
+                    tr(lang, "no output", "нет вывода"),
                     escape_html(&code)
                 );
                 let _ = ctx
@@ -3358,6 +3749,7 @@ async fn handle_groq_chat(
     queued_msg_id: Option<i64>,
     prompt: String,
 ) {
+    let lang = ctx.chat_lang(chat_id);
     if let Some(mid) = queued_msg_id {
         ctx.tg.delete_message(chat_id, mid).await;
     }
@@ -3408,12 +3800,17 @@ async fn handle_groq_chat(
         }
         Err(err) => {
             let html = format!(
-                "{}\n\n<code>error</code> {}\n<i>tip: switch back to full agent with /mode agy</i>",
+                "{}\n\n<code>error</code> {}\n<i>{}</i>",
                 hud_header("groq // error"),
-                escape_html(&err)
+                escape_html(&err),
+                tr(
+                    lang,
+                    "tip: switch back to full agent with /mode agy",
+                    "подсказка: вернитесь к полному агенту командой /mode agy"
+                )
             );
             let kb = InlineKeyboard::new(vec![vec![InlineButton::new(
-                "switch → AGY",
+                tr(lang, "switch → AGY", "переключить → AGY"),
                 "mode:set:agy",
             )]]);
             let _ = ctx
@@ -3538,37 +3935,46 @@ mod tests {
 
     #[test]
     fn bot_commands_are_valid_and_match_help_panel() {
-        let mut seen = std::collections::HashSet::new();
-        let (help_html, _) = ui::render_help();
-        for &(cmd, desc) in BOT_COMMANDS {
-            assert!(
-                !cmd.is_empty() && cmd.len() <= 32,
-                "invalid command length: {}",
-                cmd
-            );
-            assert!(
-                cmd.chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
-                "invalid Telegram command characters: {}",
-                cmd
-            );
-            assert!(
-                !desc.trim().is_empty() && desc.chars().count() <= 256,
-                "invalid command description for /{}",
-                cmd
-            );
-            assert!(
-                seen.insert(cmd),
-                "duplicate command in BOT_COMMANDS: {}",
-                cmd
-            );
-            if cmd != "help" {
-                let slash = format!("/{}", cmd);
-                assert!(
-                    help_html.contains(&slash),
-                    "help panel missing command {}",
-                    slash
-                );
+        for lang in [BotLang::En, BotLang::Ru] {
+            for topics_enabled in [false, true] {
+                let mut seen = std::collections::HashSet::new();
+                let (help_html, _) = ui::render_help(lang, topics_enabled);
+                let cmds = i18n::bot_commands(lang, topics_enabled);
+                for (cmd, desc) in cmds {
+                    assert!(
+                        !cmd.is_empty() && cmd.len() <= 32,
+                        "invalid command length: {}",
+                        cmd
+                    );
+                    assert!(
+                        cmd.chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+                        "invalid Telegram command characters: {}",
+                        cmd
+                    );
+                    assert!(
+                        !desc.trim().is_empty() && desc.chars().count() <= 256,
+                        "invalid command description for /{}",
+                        cmd
+                    );
+                    assert!(
+                        seen.insert(cmd),
+                        "duplicate command in bot_commands: {}",
+                        cmd
+                    );
+                    if cmd != "help" {
+                        let slash = format!("/{}", cmd);
+                        assert!(
+                            help_html.contains(&slash),
+                            "help panel ({:?}, topics={}) missing command {}",
+                            lang,
+                            topics_enabled,
+                            slash
+                        );
+                    }
+                }
+                assert_eq!(seen.contains("topic"), topics_enabled);
+                assert!(seen.contains("lang"));
             }
         }
     }
