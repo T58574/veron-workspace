@@ -38,6 +38,11 @@ impl VeronPaths {
         self.root.join("downloads")
     }
 
+    /// Cached Linux `veron-bridge` / `veron-mind` binaries downloaded from GitHub Releases.
+    pub fn bridge_cache(&self) -> PathBuf {
+        self.root.join("cache").join("bridge")
+    }
+
     /// The directory of the browser profiles.
     pub fn browser_profiles(&self) -> PathBuf {
         self.root.join("browser-profiles")
@@ -83,6 +88,10 @@ mod tests {
 
         assert_eq!(paths.captures(), PathBuf::from("/tmp/veron/captures"));
         assert_eq!(paths.downloads(), PathBuf::from("/tmp/veron/downloads"));
+        assert_eq!(
+            paths.bridge_cache(),
+            PathBuf::from("/tmp/veron/cache/bridge")
+        );
         assert_eq!(
             paths.settings_file(),
             PathBuf::from("/tmp/veron/settings.json")

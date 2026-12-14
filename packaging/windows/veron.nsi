@@ -87,9 +87,20 @@ Section "Start Veron minimized on Windows login" SecAutostart
   CreateShortcut "$SMSTARTUP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "--minimized" "$INSTDIR\icon.ico" 0
 SectionEnd
 
+!ifdef HAS_BRIDGE
+Section "Telegram & VPS Bridge (Linux binaries)" SecBridge
+  SetOutPath "$INSTDIR\resources"
+  File "..\..\dist-bridge\veron-bridge"
+  File "..\..\dist-bridge\veron-mind"
+SectionEnd
+!endif
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Install Veron Desktop, Start Menu & Desktop shortcuts, and Uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "Launch Veron minimized in the system tray at login so background reverse SSH tunnels stay online."
+!ifdef HAS_BRIDGE
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecBridge} "Bundle Linux veron-bridge and veron-mind binaries for one-click offline Telegram bot deployment to your VPS."
+!endif
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
@@ -98,6 +109,9 @@ Section "Uninstall"
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\resources\veron-bridge"
+  Delete "$INSTDIR\resources\veron-mind"
+  RMDir "$INSTDIR\resources"
   RMDir "$INSTDIR"
 
   Delete "$DESKTOP\${APP_NAME}.lnk"

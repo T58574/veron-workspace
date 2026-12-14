@@ -439,6 +439,14 @@ pub fn create_router(state: AppState) -> Router {
             "/api/servers/{id}/bridge/install",
             post(handlers::bridge::install_server_bridge_handler),
         )
+        .route(
+            "/api/servers/{id}/bridge/restart",
+            post(handlers::bridge::restart_server_bridge_handler),
+        )
+        .route(
+            "/api/servers/{id}/bridge/logs",
+            get(handlers::bridge::get_server_bridge_logs_handler),
+        )
         // Named configs & built-in editor routes
         .route(
             "/api/configs",

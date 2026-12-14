@@ -56,10 +56,20 @@ jobs:
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
   windows-installer:
-    needs: [meta]
+    needs: [meta, linux-bridge]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-bridge-dist
+          path: dist-bridge-download
+      - name: Extract Linux bridge binaries for bundling
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-bridge | Out-Null
+          tar -xzf dist-bridge-download/veron-bridge-x86_64-unknown-linux-gnu.tar.gz -C dist-bridge
+          Get-ChildItem dist-bridge
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -83,7 +93,7 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
           $ver = "${{ needs.meta.outputs.version }}"
-          makensis "/DVERSION=$ver" packaging/windows/veron.nsi
+          makensis "/DVERSION=$ver" "/DHAS_BRIDGE=1" packaging/windows/veron.nsi
           Compress-Archive -Path "src-tauri/target/release/veron.exe" -DestinationPath "dist-installer/Veron-$ver-x64-portable.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
