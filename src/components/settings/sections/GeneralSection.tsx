@@ -190,7 +190,7 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-veron-elevated border border-veron-border text-xs font-mono text-veron-text">
                 <ShieldCheck className="w-3.5 h-3.5 text-accent" />
-                <span>v{systemInfo?.version || '0.1.11'}</span>
+                <span>v{systemInfo?.version || '0.2.0'}</span>
               </span>
               <button
                 type="button"

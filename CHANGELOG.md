@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 - **Canonical Data Directory & Automatic Legacy Migration:** State now lives in `%LOCALAPPDATA%\Veron\data\` (or `<exe_dir>\data\` in portable mode via `veron.portable`, overridable with `--data-dir` / `VERON_DATA_DIR`), with automatic idempotent migration from legacy `Veron\.veron` and `Veron\resources\.veron` folders so reinstalls and restarts never lose settings or server lists.
 - **Rotating File Logging:** Diagnostic logs write to `<data_dir>/logs/veron.log` (5 MiB x 3 rotation) with an "Open Logs" action in Settings.
