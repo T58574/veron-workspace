@@ -490,10 +490,14 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn test_clipboard_roundtrip() {
+        let previous = get_clipboard().ok();
         let test_str = "veron-test-clipboard-roundtrip-9876";
         let res = set_clipboard(test_str);
         assert!(res.is_ok(), "set_clipboard should succeed: {:?}", res);
         let read = get_clipboard();
+        if let Some(prev) = previous {
+            let _ = set_clipboard(&prev);
+        }
         assert!(read.is_ok(), "get_clipboard should succeed: {:?}", read);
         assert_eq!(read.unwrap(), test_str);
     }

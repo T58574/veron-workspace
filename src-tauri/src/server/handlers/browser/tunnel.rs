@@ -317,12 +317,8 @@ pub fn launch_chromium_browser(
     }
 }
 
-pub async fn open_browser_handler(
-    State(state): State<AppState>,
-    Json(payload): Json<OpenBrowserPayload>,
-) -> Result<Json<OpenBrowserResponse>, VeronError> {
-    let raw_url = payload.url.unwrap_or_default();
-    let trimmed = raw_url.trim();
+pub fn normalize_browser_url(raw: Option<&str>) -> Result<String, VeronError> {
+    let trimmed = raw.unwrap_or_default().trim();
 
     let target_url = if trimmed.is_empty() {
         "https://www.google.com".to_string()
@@ -341,6 +337,15 @@ pub async fn open_browser_handler(
             "Only http:// and https:// URLs are supported",
         ));
     }
+
+    Ok(target_url)
+}
+
+pub async fn open_browser_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<OpenBrowserPayload>,
+) -> Result<Json<OpenBrowserResponse>, VeronError> {
+    let target_url = normalize_browser_url(payload.url.as_deref())?;
 
     let sid_opt = payload.server_id.as_deref().filter(|s| !s.is_empty());
     let (proxy_port, routed_via) = if let Some(port) = payload.proxy_port {

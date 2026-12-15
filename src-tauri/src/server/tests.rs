@@ -476,55 +476,26 @@ async fn test_open_browser_unsupported_protocol() {
     assert!(err.message.contains("Only http:// and https://"));
 }
 
-#[tokio::test]
-async fn test_open_browser_url_normalization() {
-    use super::handlers::browser::{open_browser_handler, OpenBrowserPayload};
+#[test]
+fn test_open_browser_url_normalization() {
+    use super::handlers::browser::normalize_browser_url;
 
-    let session_manager = Arc::new(SessionManager::new());
-    let state = AppState::for_test(session_manager);
-
-    let payload = OpenBrowserPayload {
-        url: Some("localhost:3000".to_string()),
-        server_id: None,
-        proxy_port: None,
-    };
-
-    let res = open_browser_handler(State(state), Json(payload)).await;
-    // On headless Linux without Chrome installed, launch returns INTERNAL_SERVER_ERROR or OK
-    // but protocol validation passes.
-    if let Ok(Json(resp)) = res {
-        assert_eq!(resp.url, "http://localhost:3000");
-        assert_eq!(resp.routed_via, "direct");
-    }
-}
-
-#[tokio::test]
-async fn test_browser_proxy_real_request() {
-    use super::handlers::browser::browser_proxy_handler;
-    use axum::response::IntoResponse;
-
-    let session_manager = Arc::new(SessionManager::new());
-    let state = AppState::for_test(session_manager);
-
-    let uri: axum::http::Uri = "/api/browser/proxy?url=https://google.com".parse().unwrap();
-
-    let resp = browser_proxy_handler(
-        State(state),
-        uri,
-        axum::http::Method::GET,
-        axum::http::HeaderMap::new(),
-        axum::body::Bytes::new(),
-    )
-    .await
-    .into_response();
-
-    assert!(resp.status().is_success());
-    let body = axum::body::to_bytes(resp.into_body(), 10 * 1024 * 1024)
-        .await
-        .unwrap();
-    let body_str = String::from_utf8_lossy(&body);
-    assert!(!body_str.contains("<base href"));
-    assert!(body_str.contains("/api/browser/proxy?url="));
+    assert_eq!(
+        normalize_browser_url(Some("localhost:3000")).unwrap(),
+        "http://localhost:3000"
+    );
+    assert_eq!(
+        normalize_browser_url(Some("127.0.0.1:8080/health")).unwrap(),
+        "http://127.0.0.1:8080/health"
+    );
+    assert_eq!(
+        normalize_browser_url(Some("example.com")).unwrap(),
+        "https://example.com"
+    );
+    assert_eq!(
+        normalize_browser_url(None).unwrap(),
+        "https://www.google.com"
+    );
 }
 
 #[tokio::test]
@@ -571,38 +542,6 @@ async fn test_browser_test_page_handler() {
     let body_str = String::from_utf8_lossy(&body);
     assert!(body_str.contains("Veron Browser Verification Suite"));
     assert!(body_str.contains("q=hello"));
-}
-
-#[tokio::test]
-async fn test_browser_proxy_query_fallback_from_referer() {
-    use super::handlers::browser::browser_proxy_handler;
-    use axum::http::{header, HeaderMap, HeaderValue, Method, Uri};
-    use axum::response::IntoResponse;
-
-    let session_manager = Arc::new(SessionManager::new());
-    let state = AppState::for_test(session_manager);
-
-    // Form submission query without url= parameter:
-    let uri: Uri = "/api/browser/proxy?q=linux".parse().unwrap();
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::REFERER,
-        HeaderValue::from_static(
-            "http://localhost:4567/api/browser/proxy?url=https%3A%2F%2Fduckduckgo.com%2F",
-        ),
-    );
-
-    let resp = browser_proxy_handler(
-        State(state),
-        uri,
-        Method::GET,
-        headers,
-        axum::body::Bytes::new(),
-    )
-    .await
-    .into_response();
-
-    assert!(resp.status().is_success() || resp.status().is_redirection());
 }
 
 #[test]

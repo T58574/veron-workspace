@@ -278,7 +278,9 @@ impl PtyInstance {
         if let Some(pid) = self.child.process_id() {
             // Terminate process tree on Windows to ensure child processes (node, python, etc.) don't become zombies
             let mut cmd = std::process::Command::new("taskkill");
-            cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+            cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(CREATE_NO_WINDOW);
             if let Ok(mut child) = cmd.spawn() {

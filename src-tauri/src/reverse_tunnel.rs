@@ -311,6 +311,8 @@ fn kill_pid(pid: u32) {
     use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("taskkill")
         .args(["/PID", &pid.to_string(), "/F", "/T"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .creation_flags(crate::pty::CREATE_NO_WINDOW)
         .status();
 }
@@ -319,6 +321,8 @@ fn kill_pid(pid: u32) {
 fn kill_pid(pid: u32) {
     let _ = std::process::Command::new("kill")
         .args(["-TERM", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status();
 }
 
