@@ -342,7 +342,10 @@ impl VeronClient {
             } else {
                 "Command failed"
             };
-            return Err(format!("PowerShell exited with code {}: {}", exit_code, detail));
+            return Err(format!(
+                "PowerShell exited with code {}: {}",
+                exit_code, detail
+            ));
         }
         if !stderr.trim().is_empty() && stdout.trim().is_empty() {
             Ok(stderr.to_string())

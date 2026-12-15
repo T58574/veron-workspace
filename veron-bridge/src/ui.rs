@@ -112,7 +112,11 @@ pub fn render_console(
     if let Some(ref err) = st.error {
         let short_err: String = err.chars().take(120).collect();
         lines.push(String::new());
-        lines.push(format!("<i>{}: {}</i>", s.note_prefix, escape_html(&short_err)));
+        lines.push(format!(
+            "<i>{}: {}</i>",
+            s.note_prefix,
+            escape_html(&short_err)
+        ));
     }
 
     let kb = InlineKeyboard::new(vec![
@@ -280,7 +284,11 @@ pub fn render_mode_panel(
 ) -> (String, InlineKeyboard) {
     let s = strings(lang);
     let groq_status = if groq_configured {
-        format!("{} · <code>{}</code>", s.mode_groq_ready, escape_html(groq_model))
+        format!(
+            "{} · <code>{}</code>",
+            s.mode_groq_ready,
+            escape_html(groq_model)
+        )
     } else {
         s.mode_groq_missing.to_string()
     };
@@ -294,7 +302,10 @@ pub fn render_mode_panel(
             s.mode_agy_desc,
             escape_html(agy_model)
         ),
-        format!("<code>groq    </code> {} · {}", s.mode_groq_desc, groq_status),
+        format!(
+            "<code>groq    </code> {} · {}",
+            s.mode_groq_desc, groq_status
+        ),
         String::new(),
         s.mode_files_hint.to_string(),
     ];
@@ -676,7 +687,11 @@ pub fn render_pc(
         } else {
             for (idx, sess) in list.iter().take(8).enumerate() {
                 let alive_dot = if sess.is_alive { "●" } else { "○" };
-                let ssh_tag = if sess.server_id.is_some() { " [ssh]" } else { "" };
+                let ssh_tag = if sess.server_id.is_some() {
+                    " [ssh]"
+                } else {
+                    ""
+                };
                 let proc_part = if sess.active_process.is_empty() {
                     String::new()
                 } else {
@@ -705,7 +720,11 @@ pub fn render_pc(
                 ));
             }
             if list.len() > 8 {
-                lines.push(format!("<i>… +{} {}</i>", list.len() - 8, s.more_sessions_word));
+                lines.push(format!(
+                    "<i>… +{} {}</i>",
+                    list.len() - 8,
+                    s.more_sessions_word
+                ));
             }
         }
     }
@@ -716,7 +735,11 @@ pub fn render_pc(
     } else if let Some(ref err) = st.error {
         let short_err: String = err.chars().take(120).collect();
         lines.push(String::new());
-        lines.push(format!("<i>{}: {}</i>", s.note_prefix, escape_html(&short_err)));
+        lines.push(format!(
+            "<i>{}: {}</i>",
+            s.note_prefix,
+            escape_html(&short_err)
+        ));
     }
 
     let kb = InlineKeyboard::new(vec![
@@ -1069,7 +1092,10 @@ pub fn render_exec_progress(lang: BotLang, progress: &AgyProgress) -> (String, I
     let s = strings(lang);
     let body = match progress {
         AgyProgress::Thinking { elapsed_secs } => {
-            format!("▸ <code>{}</code> · <code>{}s</code>", s.exec_thinking, elapsed_secs)
+            format!(
+                "▸ <code>{}</code> · <code>{}s</code>",
+                s.exec_thinking, elapsed_secs
+            )
         }
         AgyProgress::Step { elapsed_secs, step } => {
             format!(

@@ -259,10 +259,7 @@ impl MindStore {
                 let ep_raw = fs::read_to_string(&ep)?;
                 let ep_text = ep_raw.trim();
                 if !ep_text.is_empty() {
-                    let stem = ep
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("episode");
+                    let stem = ep.file_stem().and_then(|s| s.to_str()).unwrap_or("episode");
                     parts.push(format!(
                         "### Episode {} ({})\n{}",
                         stem,
@@ -561,7 +558,9 @@ mod tests {
         }
 
         // Empty note is rejected
-        assert!(store.append_episode_at("2026-05-10", "15:00", "   ").is_err());
+        assert!(store
+            .append_episode_at("2026-05-10", "15:00", "   ")
+            .is_err());
 
         let _ = fs::remove_dir_all(dir);
     }

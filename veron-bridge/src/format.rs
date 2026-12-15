@@ -257,7 +257,8 @@ fn is_table_header_and_sep(header: &str, sep: &str) -> bool {
         return false;
     }
     // Single-column tables must have outer pipes to avoid false positives
-    if header_cells.len() == 1 && !(header.trim().starts_with('|') && header.trim().ends_with('|')) {
+    if header_cells.len() == 1 && !(header.trim().starts_with('|') && header.trim().ends_with('|'))
+    {
         return false;
     }
     sep_cells.iter().all(|cell| is_table_sep_cell(cell))
@@ -768,9 +769,8 @@ fn replace_underscore_italic(input: &str) -> String {
     while i < chars.len() {
         if chars[i] == '_' {
             let prev_is_word = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
-            let next_ok = i + 1 < chars.len()
-                && !chars[i + 1].is_whitespace()
-                && chars[i + 1] != '_';
+            let next_ok =
+                i + 1 < chars.len() && !chars[i + 1].is_whitespace() && chars[i + 1] != '_';
             if !prev_is_word && next_ok {
                 if let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == '_') {
                     let end = i + 1 + end_rel;

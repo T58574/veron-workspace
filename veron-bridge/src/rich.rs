@@ -515,7 +515,8 @@ fn is_table_header_and_sep(header: &str, sep: &str) -> bool {
     if header_cells.is_empty() || sep_cells.len() != header_cells.len() {
         return false;
     }
-    if header_cells.len() == 1 && !(header.trim().starts_with('|') && header.trim().ends_with('|')) {
+    if header_cells.len() == 1 && !(header.trim().starts_with('|') && header.trim().ends_with('|'))
+    {
         return false;
     }
     sep_cells.iter().all(|c| is_table_sep_cell(c))
@@ -724,7 +725,9 @@ fn parse_rich_inline_depth(input: &str, depth: usize) -> RichText {
                     if !expr.is_empty()
                         && !expr.ends_with(char::is_whitespace)
                         && !expr.contains('\n')
-                        && !expr.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+                        && !expr
+                            .chars()
+                            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
                     {
                         flush_plain(&mut plain_buf, &mut parts);
                         parts.push(RichText::Styled(Box::new(
@@ -826,10 +829,7 @@ fn parse_rich_inline_depth(input: &str, depth: usize) -> RichText {
                         .chars()
                         .next()
                         .is_some_and(|c| c.is_alphanumeric() || c == '_');
-                    if !inner.is_empty()
-                        && !inner.ends_with(char::is_whitespace)
-                        && !next_is_word
-                    {
+                    if !inner.is_empty() && !inner.ends_with(char::is_whitespace) && !next_is_word {
                         flush_plain(&mut plain_buf, &mut parts);
                         parts.push(RichText::Styled(Box::new(RichTextStyled::Italic {
                             text: parse_rich_inline_depth(inner, depth + 1),

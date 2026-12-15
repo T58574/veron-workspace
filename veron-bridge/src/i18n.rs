@@ -222,7 +222,8 @@ pub const EN: Strings = Strings {
 
     isolated_tag: "isolated",
     threads_awaiting_hint: "<i>send a new thread name in your next message (e.g. dev, work)</i>",
-    threads_cmd_hint: "<code>/threads &lt;name&gt;</code> switch/create · <code>/threads del &lt;name&gt;</code>",
+    threads_cmd_hint:
+        "<code>/threads &lt;name&gt;</code> switch/create · <code>/threads del &lt;name&gt;</code>",
     btn_cancel_new_thread: "× cancel new",
     btn_new_thread: "+ new thread",
     btn_reset_active: "reset active",

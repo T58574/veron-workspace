@@ -1168,8 +1168,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                         .await;
                     let sess = ctx.state.get_session(chat_id);
                     let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
-                    let (html, kb) =
-                        ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
+                    let (html, kb) = ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
                     let _ = ctx
                         .tg
                         .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1239,8 +1238,7 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                         .await;
                     let sess = ctx.state.get_session(chat_id);
                     let timeout = ctx.usage.effective_timeout_secs(ctx.cfg.agy_timeout_secs);
-                    let (html, kb) =
-                        ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
+                    let (html, kb) = ui::render_agent(lang, &ctx.cfg, &sess, &thread_key, timeout);
                     let _ = ctx
                         .tg
                         .edit_message_html(chat_id, message_id, &html, Some(&kb))
@@ -1371,7 +1369,9 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                         };
                         match deleted {
                             Ok(true) => format!("{} #{}", tr(lang, "deleted", "удалена"), id),
-                            Ok(false) => tr(lang, "note not found", "заметка не найдена").to_string(),
+                            Ok(false) => {
+                                tr(lang, "note not found", "заметка не найдена").to_string()
+                            }
                             Err(err) => err,
                         }
                     }
@@ -1430,7 +1430,11 @@ async fn handle_callback(ctx: Arc<DaemonContext>, cb: TgCallbackQuery) {
                     ctx.tg
                         .answer_callback_query(
                             &cb.id,
-                            Some(tr(lang, "reminder text expired", "текст напоминания устарел")),
+                            Some(tr(
+                                lang,
+                                "reminder text expired",
+                                "текст напоминания устарел",
+                            )),
                             false,
                         )
                         .await;
@@ -2359,11 +2363,7 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                             Ok(()) => {
                                 let note = format!(
                                     "<i>{}</i>",
-                                    tr(
-                                        lang,
-                                        "copied to pc clipboard",
-                                        "скопировано в буфер ПК"
-                                    )
+                                    tr(lang, "copied to pc clipboard", "скопировано в буфер ПК")
                                 );
                                 ui::render_clipboard(lang, Some(args), Some(&note), false)
                             }
@@ -2563,11 +2563,9 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                 guard.delete(id)
                             };
                             let notice = match deleted {
-                                Ok(true) => format!(
-                                    "<i>{} #{}</i>",
-                                    tr(lang, "deleted", "удалена"),
-                                    id
-                                ),
+                                Ok(true) => {
+                                    format!("<i>{} #{}</i>", tr(lang, "deleted", "удалена"), id)
+                                }
                                 Ok(false) => format!(
                                     "<i>{} #{} {}</i>",
                                     tr(lang, "note", "заметка"),
@@ -2632,7 +2630,11 @@ async fn handle_message(ctx: Arc<DaemonContext>, msg: TgMessage) {
                                     let local = due.with_timezone(&Local);
                                     let html = format!(
                                         "{}\n\n<code>{}</code> <code>{}</code>\n<code>{}</code> {}",
-                                        hud_header(tr(lang, "queue // added", "очередь // добавлено")),
+                                        hud_header(tr(
+                                            lang,
+                                            "queue // added",
+                                            "очередь // добавлено"
+                                        )),
                                         tr(lang, "due     ", "срок    "),
                                         local.format("%d.%m %H:%M"),
                                         tr(lang, "task    ", "задача  "),
@@ -2844,10 +2846,9 @@ async fn buffer_media_group_message(ctx: Arc<DaemonContext>, group_id: String, m
     let messages = {
         let mut map = ctx.media_groups.lock().await;
         match map.get(&key) {
-            Some(entry) if entry.revision == my_rev => map
-                .remove(&key)
-                .map(|e| e.messages)
-                .unwrap_or_default(),
+            Some(entry) if entry.revision == my_rev => {
+                map.remove(&key).map(|e| e.messages).unwrap_or_default()
+            }
             _ => return,
         }
     };
@@ -3391,12 +3392,8 @@ async fn handle_agent_prompt(
     } else {
         false
     };
-    let effective_prompt = compose_agy_prompt_with_mind(
-        &ctx.mind,
-        ctx.cfg.mind_enabled,
-        should_inject_mind,
-        &prompt,
-    );
+    let effective_prompt =
+        compose_agy_prompt_with_mind(&ctx.mind, ctx.cfg.mind_enabled, should_inject_mind, &prompt);
     let req = AgyRequest {
         bin: agy_bin.clone(),
         workdir: ctx.cfg.agy_workdir.clone(),
@@ -3627,7 +3624,11 @@ async fn handle_agent_prompt(
                     let preserved = format!(
                         "{}\n\n_⏹ {} {}s_",
                         partial,
-                        tr(lang, "Generation stopped after", "Генерация остановлена через"),
+                        tr(
+                            lang,
+                            "Generation stopped after",
+                            "Генерация остановлена через"
+                        ),
                         res.duration_secs
                     );
                     let _ = ctx

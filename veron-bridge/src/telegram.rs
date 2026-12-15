@@ -420,30 +420,28 @@ impl TelegramClient {
             .send()
             .await
         {
-            Ok(resp) => {
-                match resp.json::<TgResponse<serde_json::Value>>().await {
-                    Ok(body) if body.ok => {
-                        tracing::info!(
-                            "Telegram setMySettings applied (topics={}, user_create={}, sidebar={})",
-                            has_topics_enabled,
-                            allows_users_to_create_topics,
-                            has_topic_sidebar
-                        );
-                    }
-                    Ok(body) => {
-                        tracing::warn!(
-                            "Telegram setMySettings rejected: {}",
-                            body.description.unwrap_or_else(|| "unknown error".into())
-                        );
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            "{}",
-                            self.fmt_http_err("Telegram setMySettings JSON error", err)
-                        );
-                    }
+            Ok(resp) => match resp.json::<TgResponse<serde_json::Value>>().await {
+                Ok(body) if body.ok => {
+                    tracing::info!(
+                        "Telegram setMySettings applied (topics={}, user_create={}, sidebar={})",
+                        has_topics_enabled,
+                        allows_users_to_create_topics,
+                        has_topic_sidebar
+                    );
                 }
-            }
+                Ok(body) => {
+                    tracing::warn!(
+                        "Telegram setMySettings rejected: {}",
+                        body.description.unwrap_or_else(|| "unknown error".into())
+                    );
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "{}",
+                        self.fmt_http_err("Telegram setMySettings JSON error", err)
+                    );
+                }
+            },
             Err(err) => {
                 tracing::warn!(
                     "{}",
@@ -454,7 +452,11 @@ impl TelegramClient {
     }
 
     /// Creates a new forum topic in a private chat (with topics enabled) or forum supergroup.
-    pub async fn create_forum_topic(&self, chat_id: i64, name: &str) -> Result<TgForumTopic, String> {
+    pub async fn create_forum_topic(
+        &self,
+        chat_id: i64,
+        name: &str,
+    ) -> Result<TgForumTopic, String> {
         let trimmed: String = name.trim().chars().take(128).collect();
         if trimmed.is_empty() {
             return Err("Topic name cannot be empty".to_string());
@@ -587,7 +589,8 @@ impl TelegramClient {
                     thread_id,
                     err
                 );
-                self.send_rich_raw(chat_id, None, rich_message, markup).await
+                self.send_rich_raw(chat_id, None, rich_message, markup)
+                    .await
             }
             other => other,
         }
@@ -871,8 +874,7 @@ impl TelegramClient {
         // split it into smaller markdown pieces so it still renders as rich HTML.
         let mut refined: Vec<String> = Vec::with_capacity(chunks.len());
         for chunk in chunks.drain(..) {
-            if format_markdown_to_html(&chunk).chars().count() > 4090
-                && chunk.chars().count() > 800
+            if format_markdown_to_html(&chunk).chars().count() > 4090 && chunk.chars().count() > 800
             {
                 let sub = split_markdown_chunks(&chunk, 1800);
                 if sub.len() > 1 {
@@ -1235,7 +1237,9 @@ pub fn split_markdown_chunks(text: &str, max_chars: usize) -> Vec<String> {
     for line in text.split_inclusive('\n') {
         let line_len = line.chars().count();
         let trimmed = line.trim_start();
-        let fence_toggle = trimmed.strip_prefix("```").map(|rest| rest.trim().to_string());
+        let fence_toggle = trimmed
+            .strip_prefix("```")
+            .map(|rest| rest.trim().to_string());
 
         // Reserve 5 chars for a possible closing "\n```" if we're inside a code fence
         let reserve = if active_fence.is_some() { 5 } else { 0 };
