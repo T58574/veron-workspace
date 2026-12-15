@@ -23,9 +23,19 @@ Architectural concepts (`module`, `interface`, `depth`, `seam`, `adapter`, `leve
 
 **Registry** — A module that owns a single state domain (workspace, session, preferences, server sync). Registries operate independently; synchronization between domains is handled by a dedicated coordinator module.
 
-**Preferences** — The owner of persistent user preferences: theme, audio feedback, browser parameters, and capture storage paths. Values reside in browser `localStorage` and `.veron/settings.json`; the module determines the authoritative source for each key.
+**Preferences** — The owner of persistent user preferences: theme, audio feedback, browser parameters, capture TTL, daemon/restore behavior, and updater preferences. Values reside in browser `localStorage` and encrypted `<data_dir>/settings.json`; the module determines the authoritative source for each key.
 
 **Server Sync** — The module responsible for reconciling local state with the server configuration (`/api/settings`, `/api/servers`) bidirectionally.
+
+**StateVault** — Transparent at-rest encryption layer (`AES-256-GCM`, `VRN1` format) protecting persistent state files and session snapshots. Wraps the master data key via Windows DPAPI (`VDP1`) on Windows or a `0600` key file (`VRK1`) on Unix, with automatic migration of legacy plaintext JSON files.
+
+**Detached Daemon** — Background backend mode (`veron --daemon`) that owns PTY sessions, HTTP/WebSocket API, tunnels, and periodic maintenance independently of the desktop GUI window. Closing or hiding the window to the system tray never terminates running terminals.
+
+**GUI Bridge** — Internal HTTP NDJSON stream (`/api/gui-bridge/events`) and state sync endpoint (`/api/gui-bridge/state`) allowing a detached daemon to control the attached desktop GUI's native WebView browser, window visibility, and graceful shutdown.
+
+**SessionSnapshot** — Encrypted checkpoint (`session-snapshot.json` plus gzipped encrypted scrollback blobs under `scrollback/`) recording open sessions, workspaces, live OSC 7 / OSC 9;9 working directories, and last active commands for automatic restoration after full quits, updates, or OS reboots.
+
+**UpdaterManager** — Seamless in-app auto-updater checking GitHub Releases `latest.json`, streaming downloads with live progress, verifying SHA-256 and optional Ed25519 signatures, and applying NSIS (`/S /RESTART`) or portable (`--apply-update`) updates.
 
 ## Remote
 
@@ -41,14 +51,12 @@ Architectural concepts (`module`, `interface`, `depth`, `seam`, `adapter`, `leve
 
 **FsScope** — Access boundary rule governing a path: `Local` (system directories protected, user home directory is the active workspace) or `Remote` (root access governed by user credentials).
 
-**Capture** — A screen capture stored in `.veron/captures/`: image file with associated metadata, managed by retention policies (default: 14 days / 512 MB) and synced with remote hosts.
+**Capture** — A screen capture stored in `<data_dir>/captures/` (and optionally synced to remote SSH hosts under `umask 077`): image file tracked by capture statistics (WebP compression savings, daily counts) and automatically pruned on a short configurable TTL (default: `24h` / 512 MB cap) locally and remotely.
 
-**Task** — A scheduled background task or reminder persisted in `.veron/tasks.json`; triggers `agy` execution on a VPS and reports results to Telegram.
-
-**VeronPaths** — The single owner of the `.veron/` filesystem layout: captures, downloads, browser profiles, `tasks.json`, `settings.json`, `workspaces.json`, `servers.json`, and `session.token`.
+**VeronPaths** — The single owner of Veron's canonical filesystem layout (`%LOCALAPPDATA%\Veron\data\` on Windows, `<exe_dir>\data\` in portable mode with `veron.portable`, or `--data-dir`): manages captures, downloads, logs, updates, scrollback cache, browser profiles, `settings.json`, `workspaces.json`, `servers.json`, `configs.json`, `capture-stats.json`, `session-snapshot.json`, `.master.key`, and `session.token`, plus automatic idempotent migration from legacy `.veron/` locations.
 
 ## Boundaries
 
-**Session token** — A bearer authentication secret guarding API endpoints and WebSockets; generated on startup, injected into desktop window memory (`window.__VERON_TOKEN__`) or stored in `.veron/session.token` with restricted permissions.
+**Session token** — A bearer authentication secret guarding API endpoints and WebSockets; generated on startup, injected into desktop window memory (`window.__VERON_TOKEN__`), and persisted in `<data_dir>/session.token` with owner-only permissions.
 
 **Local FS confinement** — Security boundary rule: `/api/fs/*` serves only paths located within `$HOME` and configured workspace roots. Remote SSH browsing is not constrained by local confinement.

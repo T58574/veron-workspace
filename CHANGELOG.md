@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to Veron are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **Canonical Data Directory & Automatic Legacy Migration:** State now lives in `%LOCALAPPDATA%\Veron\data\` (or `<exe_dir>\data\` in portable mode via `veron.portable`, overridable with `--data-dir` / `VERON_DATA_DIR`), with automatic idempotent migration from legacy `Veron\.veron` and `Veron\resources\.veron` folders so reinstalls and restarts never lose settings or server lists.
+- **Rotating File Logging:** Diagnostic logs write to `<data_dir>/logs/veron.log` (5 MiB x 3 rotation) with an "Open Logs" action in Settings.
+- **WebView2 Crash Auto-Recovery & Task Manager Identity:** Automatically detects `ICoreWebView2::ProcessFailed` and rebuilds the UI WebView cleanly without white-screen lockups or killing terminals; adds Windows `winres` metadata and explicit `Veron.Desktop` AppUserModelID.
+- **Transparent At-Rest Encryption & Strict ACLs:** Encrypts settings, server configs, workspaces, pinned configs, capture stats, and session snapshots with `AES-256-GCM` (`VRN1`) protected via Windows DPAPI (or `0600` key file on Unix), plus owner-only NTFS DACL / `0700` permissions locally and on remote SSH capture folders.
+- **Short-TTL Capture Auto-Cleanup & Infographic Dashboard:** Automatic hour-based screenshot cleanup (default `24h`, selectable `1h`/`6h`/`24h`/`3d`/`7d`/`Off`) both locally and on configured remote SSH servers; rebuilt Settings -> Captures view with KPI cards (sent count, WebP storage saved, auto-cleaned count, active footprint), compression ratio bar, and 7-day activity chart.
+- **Seamless In-App Auto-Updater:** Checks GitHub Releases `latest.json` (with Releases API fallback), displays a non-intrusive update banner with live download progress bar, verifies SHA-256 + optional Ed25519 signatures, and applies updates with one-click restart (NSIS `/S /RESTART` and portable `--apply-update`).
+- **Detached Daemon & Encrypted Session Restore:** Runs the backend as a detached daemon (`veron.exe --daemon`) so minimizing to tray or restarting the GUI never kills active terminals; adds a Detached GUI Bridge for native browser/tray sync, live OSC 7 / OSC 9;9 CWD tracking, encrypted gzipped scrollback snapshots, and 1-click re-run pills for restored commands across full restarts or OS reboots.
+- **Open-Source & AI-Agent Ecosystem Docs:** Added GitHub Actions CI (`.github/workflows/ci.yml`), `latest.json` release manifest generation, `AGENTS.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and `docs/API.md`.
+
+### Fixed
+- **NSIS Working Directory Bug:** Reset `SetOutPath "$INSTDIR"` in `packaging/windows/veron.nsi` so launching Veron from the installer Finish page no longer creates a split `resources\.veron` directory.
+- **Oxlint Cleanliness:** Replaced control-character regex in `BrowserPane.tsx` and resolved React Compiler memoization lint errors.
+
+## [0.1.11] - 2026-04-12
+
+### Added
+- Multi-pane ConPTY terminal multiplexer (1-6 panes) with xterm.js 6 + WebGL and git worktree workspaces.
+- Embedded native WebView2 browser with per-server profiles, SOCKS5/SSH routing, and WebRTC leak protection.
+- SSH/SFTP dual-pane file manager, Ed25519 key management, pinned config editor, and reverse SSH tunnels.
+- Mobile LAN remote control via QR code and companion `veron-bridge` Linux VPS Telegram daemon.
+- One-shot `POST /api/exec` endpoint for remote agent automation.

@@ -47,8 +47,11 @@ No cloud account, no telemetry, no external backend required.
 
 ## Key Features
 
-### Terminal Multiplexer & Git Worktrees
+### Terminal Multiplexer, Detached Daemon & Session Restore
 - **1 to 6 persistent panes** with instant layout switching, drag-and-drop splitters, and pane maximize (`Ctrl+Shift+M`).
+- **Detached background daemon & tray persistence**: closing or hiding Veron to the system tray (or restarting the GUI) keeps all live terminals and dev services running uninterrupted; reopening re-attaches immediately.
+- **Encrypted session restore**: tracks live working directories (OSC 7 / OSC 9;9), saves encrypted compressed scrollback snapshots, and offers one-click re-run pills for restored commands across full quits, updates, or OS reboots.
+- **WebView2 crash auto-recovery**: detects `ProcessFailed` events and rebuilds the UI WebView automatically without white-screen lockups or dropping terminal sessions.
 - **xterm.js 6 + WebGL** rendering, 512 KB scrollback buffer per session, in-terminal search (`Ctrl+F`), and one-click `.log` / `.raw.log` export.
 - **Git worktree workspaces**: spin up isolated branches so multiple AI coding agents can edit the same repo in parallel without stepping on each other.
 - **Clean process teardown**: cascading process-tree termination prevents orphaned shells and zombie child processes.
@@ -63,9 +66,10 @@ No cloud account, no telemetry, no external backend required.
 - Native child WebView right next to your terminals for inspecting local dev servers, docs, or dashboards.
 - Isolated profiles per server, tabbed navigation, one-click data wipe, WebRTC leak protection, and configurable routing (direct, SOCKS5 proxy, or SSH tunnel).
 
-### Mobile Remote & `veron-bridge`
+### Mobile Remote, Captures & `veron-bridge`
 - **LAN phone control**: press `Ctrl+Shift+R` to scan a QR code and drive your terminal sessions from a phone browser with touch controls.
-- **Clipboard & capture gallery**: paste screenshots (`Ctrl+V`) or drag files into `.veron/captures/` with automatic path insertion into the active terminal and configurable retention limits (14 days / 512 MB default).
+- **Capture infographic & short-TTL auto-cleanup**: paste screenshots (`Ctrl+V`) or drag files into `<data_dir>/captures/` with automatic path insertion, WebP compression savings stats, 7-day activity chart, and automatic TTL cleanup (`24h` default, selectable `1h`–`7d`) both locally and on configured remote SSH servers.
+- **Seamless in-app auto-updater**: checks GitHub Releases `latest.json`, downloads updates with live progress, verifies SHA-256 (and optional Ed25519 signature), and updates with one-click restart.
 - **Live port inspector**: view active listening ports mapped to their terminal process trees.
 - **[veron-bridge](veron-bridge/README.md)** (optional companion in this repo): standalone Rust Telegram Bot API daemon for a Linux VPS that connects back to Veron over the reverse tunnel for remote screenshots, clipboard access, PowerShell execution, notes, reminders, voice transcription, and AI agent threads.
 
@@ -127,12 +131,18 @@ The single-file binary is built at `src-tauri\target\release\veron.exe`.
 | :--- | :--- | :--- |
 | `-p`, `--port <PORT>` | HTTP and WebSocket port | `4567` (or `PORT` env) |
 | `-H`, `--host <HOST>` | Bind address | `127.0.0.1` (or `HOST` env) |
+| `--data-dir <DIR>` | Override canonical data directory | `%LOCALAPPDATA%\Veron\data` |
 | `--lan` | Bind to `0.0.0.0` for local network access | Off |
 | `-t`, `--token <TOKEN>` | Bearer authentication token | Random per launch |
 | `--no-auth` | Disable auth (local dev only) | Off |
 | `-d`, `--daemon`, `--headless`, `--server-only` | Run without desktop GUI window | Off |
+| `--standalone` | Run server and GUI in a single process | Off |
+| `--minimized`, `--tray` | Start hidden in system tray | Off |
+| `--reverse-tunnel` | Start configured reverse SSH tunnel automatically | Off |
 
-Environment variables: `PORT`, `HOST`, `VERON_TOKEN`, `VERON_CAPTURE_RETENTION_DAYS`, `VERON_CAPTURE_MAX_TOTAL_MB`.
+Environment variables: `PORT`, `HOST`, `VERON_TOKEN`, `VERON_DATA_DIR`, `VERON_CAPTURE_RETENTION_DAYS`, `VERON_CAPTURE_MAX_TOTAL_MB`.
+
+> **Portable mode:** place an empty `veron.portable` file next to `veron.exe` to keep all encrypted state, captures, and logs in `<exe_dir>\data\`.
 
 ---
 
@@ -155,11 +165,14 @@ Environment variables: `PORT`, `HOST`, `VERON_TOKEN`, `VERON_CAPTURE_RETENTION_D
 
 ## Security Model
 
-Because Veron exposes local PTY execution and filesystem operations to its UI and optional LAN clients, access is locked down by default:
+Because Veron exposes local PTY execution and filesystem operations to its UI and optional LAN clients, access and persisted state are locked down by default (see [SECURITY.md](SECURITY.md)):
 
-- **Per-session bearer token**: generated cryptographically on every launch. All `/api/*` and `/ws/*` routes require authentication. Headless mode writes `.veron/session.token` with `0600` permissions inside a `0700` `.veron/` directory.
-- **Loopback by default**: binds to `127.0.0.1`. LAN requests are blocked at the middleware layer unless `--lan` and the UI Wi-Fi toggle are explicitly enabled. Allowed origins are restricted to loopback, RFC1918 private networks, and internal WebView schemes.
+- **Transparent at-rest encryption & strict ACLs**: state files (`settings.json`, `servers.json`, `workspaces.json`, `configs.json`, `capture-stats.json`, and `session-snapshot.json`) are encrypted with `AES-256-GCM` (`VRN1`) backed by Windows DPAPI (no master-password prompt) and protected with owner-only NTFS DACLs (`0700`/`0600` on Unix and remote SSH servers).
+- **Short-TTL capture auto-cleanup**: screenshots expire automatically (default `24h`) both locally and on remote SSH servers.
+- **Per-session bearer token**: generated cryptographically on every launch and checked in constant time on all `/api/*` and `/ws/*` routes.
+- **Loopback by default**: binds to `127.0.0.1`. LAN requests are blocked at the middleware layer unless `--lan` and the UI Wi-Fi toggle are explicitly enabled.
 - **Filesystem confinement**: `/api/fs/*` is restricted to `$HOME` and configured workspace roots; `..` traversal and symlink escapes are rejected.
+- **Verified auto-updates**: downloaded updates verify SHA-256 checksums and optional Ed25519 signatures before execution.
 
 ---
 
@@ -167,9 +180,14 @@ Because Veron exposes local PTY execution and filesystem operations to its UI an
 
 | Document | Contents |
 | :--- | :--- |
-| [veron-bridge/README.md](veron-bridge/README.md) | Companion Linux VPS Telegram bot daemon & CLI |
+| [AGENTS.md](AGENTS.md) | Onboarding guide for AI coding agents (install, API auth, architecture, contributing) |
+| [docs/API.md](docs/API.md) | Full HTTP & WebSocket API reference |
 | [docs/EXEC_API.md](docs/EXEC_API.md) | One-shot `/api/exec` endpoint & reverse-tunnel token sync |
+| [SECURITY.md](SECURITY.md) | Security model, encryption, ACLs, and vulnerability reporting |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, verification checklist, and PR guidelines |
+| [CHANGELOG.md](CHANGELOG.md) | Release history and upcoming changes |
 | [GLOSSARY.md](GLOSSARY.md) | Domain concepts, module seams, and invariants |
+| [veron-bridge/README.md](veron-bridge/README.md) | Companion Linux VPS Telegram bot daemon & CLI |
 | [docs/branding/BRAND_GUIDELINES.md](docs/branding/BRAND_GUIDELINES.md) | Brand assets and logo guidelines |
 
 ---
