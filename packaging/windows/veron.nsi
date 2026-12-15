@@ -50,8 +50,10 @@ Section "Veron Desktop (required)" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
 
-  ; Close running instance if any (best-effort)
+  ; Wait briefly for graceful shutdown during in-app silent updates, then force-kill if still running
+  Sleep 800
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+  Sleep 400
 
   File "..\..\src-tauri\target\release\${APP_EXE}"
   File "..\..\src-tauri\icon.ico"
@@ -92,8 +94,22 @@ Section "Telegram & VPS Bridge (Linux binaries)" SecBridge
   SetOutPath "$INSTDIR\resources"
   File "..\..\dist-bridge\veron-bridge"
   File "..\..\dist-bridge\veron-mind"
+  ; Restore working directory to $INSTDIR so MUI_FINISHPAGE_RUN does not launch
+  ; veron.exe with cwd=$INSTDIR\resources.
+  SetOutPath "$INSTDIR"
 SectionEnd
 !endif
+
+; Silent auto-update relaunch hook: when invoked as `Veron-x.y.z-x64-setup.exe /S /RESTART`,
+; automatically launch the updated app once installation finishes.
+Function .onInstSuccess
+  SetOutPath "$INSTDIR"
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RESTART" $R1
+  IfErrors +2
+    Exec '"$INSTDIR\${APP_EXE}"'
+FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Install Veron Desktop, Start Menu & Desktop shortcuts, and Uninstaller."

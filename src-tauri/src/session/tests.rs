@@ -94,12 +94,12 @@ fn test_history_ring_buffer_bounded_size() {
 #[test]
 fn test_capture_retention_policy_defaults() {
     use super::capture_retention::{
-        capture_retention_policy, DEFAULT_CAPTURE_MAX_TOTAL_MB, DEFAULT_CAPTURE_RETENTION_DAYS,
+        capture_retention_policy, DEFAULT_CAPTURE_MAX_TOTAL_MB, DEFAULT_CAPTURE_RETENTION_HOURS,
     };
 
     // No VERON_CAPTURE_* variables are set in the test environment.
-    let (days, max_mb) = capture_retention_policy();
-    assert_eq!(days, Some(DEFAULT_CAPTURE_RETENTION_DAYS));
+    let (hours, max_mb) = capture_retention_policy();
+    assert_eq!(hours, Some(DEFAULT_CAPTURE_RETENTION_HOURS));
     assert_eq!(max_mb, Some(DEFAULT_CAPTURE_MAX_TOTAL_MB));
 }
 
@@ -251,6 +251,7 @@ fn test_settings_persistence() {
         theme_mode: Some("dark".to_string()),
         custom_accent: None,
         reverse_tunnel_enabled: false,
+        ..Default::default()
     };
     sm.update_settings(new_settings);
 
@@ -462,7 +463,10 @@ fn test_extract_process_from_title() {
     assert_eq!(extract_process_from_title("MINGW64:/c/Users/User"), None);
     assert_eq!(extract_process_from_title("PS C:\\Users\\User>"), None);
     assert_eq!(extract_process_from_title("~/dev/project"), None);
-    assert_eq!(extract_process_from_title("/home/example/dev/project"), None);
+    assert_eq!(
+        extract_process_from_title("/home/example/dev/project"),
+        None
+    );
     assert_eq!(
         extract_process_from_title("Windows PowerShell - npm run dev"),
         Some("npm run dev".to_string())

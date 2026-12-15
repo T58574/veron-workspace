@@ -29,6 +29,9 @@ pub struct SessionInfo {
     /// connection (a non-zero code) from a shell the user left on purpose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
+    /// Last command that was running in this pane before snapshot restore (for 1-click re-run).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_command: Option<String>,
 }
 
 pub fn default_owner_id() -> String {
@@ -59,6 +62,8 @@ pub struct Session {
     pub name: String,
     pub shell: String,
     pub cwd: String,
+    /// Live working directory updated from OSC 7 / OSC 9;9 sequences.
+    pub live_cwd: Arc<Mutex<String>>,
     pub workspace_id: String,
     pub server_id: Option<String>,
     pub owner_id: String,
@@ -68,6 +73,8 @@ pub struct Session {
     pub pty: Arc<Mutex<PtyInstance>>,
     pub active_title: Arc<Mutex<Option<String>>>,
     pub last_exit_code: Arc<std::sync::atomic::AtomicI32>,
+    /// Optional command suggested for 1-click re-run after session snapshot restore.
+    pub restored_command: Arc<Mutex<Option<String>>>,
 }
 
 impl Session {
@@ -121,11 +128,21 @@ impl Session {
             Some("idle".to_string())
         };
 
+        let current_cwd = {
+            let live = self.live_cwd.lock();
+            if live.trim().is_empty() {
+                self.cwd.clone()
+            } else {
+                live.clone()
+            }
+        };
+        let restored_command = self.restored_command.lock().clone();
+
         SessionInfo {
             id: self.id.clone(),
             name: self.name.clone(),
             shell: self.shell.clone(),
-            cwd: self.cwd.clone(),
+            cwd: current_cwd,
             workspace_id: self.workspace_id.clone(),
             server_id: self.server_id.clone(),
             owner_id: self.owner_id.clone(),
@@ -135,11 +152,16 @@ impl Session {
             active_process,
             status,
             exit_code,
+            restored_command,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub fn default_capture_ttl_hours() -> u64 {
+    24
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VeronSettings {
     #[serde(default)]
     pub default_cwd: Option<String>,
@@ -151,6 +173,62 @@ pub struct VeronSettings {
     pub custom_accent: Option<String>,
     #[serde(default)]
     pub reverse_tunnel_enabled: bool,
+    /// Auto-cleanup TTL for local and remote captures in hours (0 = disabled, default = 24h).
+    #[serde(default = "default_capture_ttl_hours")]
+    pub capture_ttl_hours: u64,
+    /// Automatically clean expired screenshots on configured remote SSH servers.
+    #[serde(default = "default_true")]
+    pub capture_auto_clean_remote: bool,
+    /// Run core PTY/HTTP server as a detached daemon so closing the GUI keeps terminals alive.
+    #[serde(default = "default_true")]
+    pub daemon_mode_enabled: bool,
+    /// Save & restore workspaces, panes, live CWDs, and scrollback across full restarts/reboots.
+    #[serde(default = "default_true")]
+    pub restore_sessions_on_startup: bool,
+    /// Automatically check GitHub Releases for new Veron versions.
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+}
+
+impl Default for VeronSettings {
+    fn default() -> Self {
+        Self {
+            default_cwd: None,
+            theme_id: None,
+            theme_mode: None,
+            custom_accent: None,
+            reverse_tunnel_enabled: false,
+            capture_ttl_hours: default_capture_ttl_hours(),
+            capture_auto_clean_remote: true,
+            daemon_mode_enabled: true,
+            restore_sessions_on_startup: true,
+            auto_check_updates: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CaptureDailyStat {
+    pub date: String,
+    pub sent: u64,
+    pub saved_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CaptureStats {
+    pub total_sent: u64,
+    pub total_remote_sent: u64,
+    pub total_original_bytes: u64,
+    pub total_optimized_bytes: u64,
+    pub total_saved_bytes: u64,
+    pub local_cleaned_count: u64,
+    pub local_cleaned_bytes: u64,
+    pub remote_cleaned_count: u64,
+    pub remote_cleaned_bytes: u64,
+    #[serde(default)]
+    pub last_cleanup_ts: Option<i64>,
+    #[serde(default)]
+    pub daily: Vec<CaptureDailyStat>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

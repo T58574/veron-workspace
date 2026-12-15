@@ -17,6 +17,10 @@ pub struct SystemInfo {
     pub interfaces: Vec<NetworkInterface>,
     pub active_workspace_id: Option<String>,
     pub active_session_id: Option<String>,
+    pub version: String,
+    pub data_dir: String,
+    pub install_mode: crate::session::paths::InstallMode,
+    pub daemon_mode: bool,
 }
 
 #[derive(Serialize)]

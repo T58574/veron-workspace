@@ -14,6 +14,8 @@ pub struct UploadPayload {
     pub session_id: Option<String>,
     pub paste_to_terminal: Option<bool>,
     pub path_format: Option<String>,
+    #[serde(default)]
+    pub original_size_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -58,7 +60,20 @@ pub struct CapturesInfo {
 #[derive(Deserialize)]
 pub struct CleanupCapturesRequest {
     pub older_than_days: Option<u64>,
+    #[serde(default)]
+    pub older_than_hours: Option<u64>,
     pub max_total_mb: Option<u64>,
+}
+
+#[derive(Serialize)]
+pub struct CaptureStatsResponse {
+    #[serde(flatten)]
+    pub stats: crate::session::CaptureStats,
+    pub current_count: usize,
+    pub current_size_bytes: u64,
+    pub captures_dir: String,
+    pub capture_ttl_hours: u64,
+    pub capture_auto_clean_remote: bool,
 }
 
 #[derive(Serialize)]
@@ -75,12 +90,13 @@ pub async fn upload_screenshot(
 ) -> Result<Json<UploadResponse>, (StatusCode, String)> {
     let paste_to_terminal = payload.paste_to_terminal.unwrap_or(true);
     let path_format = payload.path_format.as_deref();
-    match state.manager.save_image_and_paste(
+    match state.manager.save_image_and_paste_with_stats(
         &payload.image,
         payload.filename.as_deref(),
         payload.session_id.as_deref(),
         paste_to_terminal,
         path_format,
+        payload.original_size_bytes,
     ) {
         Ok(capture) => Ok(Json(UploadResponse {
             success: true,
@@ -162,10 +178,18 @@ pub async fn cleanup_captures_handler(
     State(state): State<AppState>,
     Json(payload): Json<CleanupCapturesRequest>,
 ) -> Result<Json<CleanupCapturesResponse>, StatusCode> {
+    let hours = payload
+        .older_than_hours
+        .or_else(|| payload.older_than_days.map(|d| d.saturating_mul(24)));
     let (deleted_count, freed_bytes) = state
         .manager
-        .cleanup_captures(payload.older_than_days, payload.max_total_mb)
+        .cleanup_captures_by_hours(hours, payload.max_total_mb)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if deleted_count > 0 {
+        state
+            .manager
+            .record_local_cleanup_stats(deleted_count as u64, freed_bytes);
+    }
     let (remaining_count, remaining_size) = state.manager.get_captures_info();
 
     Ok(Json(CleanupCapturesResponse {
@@ -174,6 +198,46 @@ pub async fn cleanup_captures_handler(
         remaining_count,
         remaining_size,
     }))
+}
+
+pub async fn get_capture_stats_handler(
+    State(state): State<AppState>,
+) -> Json<CaptureStatsResponse> {
+    let stats = state.manager.get_capture_stats();
+    let (current_count, current_size_bytes) = state.manager.get_captures_info();
+    let captures_dir = state.manager.get_captures_dir_str();
+    let settings = state.manager.get_settings();
+    Json(CaptureStatsResponse {
+        stats,
+        current_count,
+        current_size_bytes,
+        captures_dir,
+        capture_ttl_hours: settings.capture_ttl_hours,
+        capture_auto_clean_remote: settings.capture_auto_clean_remote,
+    })
+}
+
+pub async fn prune_remote_captures_handler(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let manager = state.manager.clone();
+    let (local_del, local_freed, remote_del, remote_freed) =
+        tokio::task::spawn_blocking(move || {
+            let (ld, lf) = crate::session::capture_retention::apply_capture_retention(&manager)
+                .unwrap_or((0, 0));
+            let (rd, rf) =
+                crate::session::capture_retention::apply_remote_capture_retention(&manager);
+            (ld, lf, rd, rf)
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(Json(serde_json::json!({
+        "local_deleted": local_del,
+        "local_freed_bytes": local_freed,
+        "remote_deleted": remote_del,
+        "remote_freed_bytes": remote_freed,
+    })))
 }
 
 pub async fn open_captures_folder(

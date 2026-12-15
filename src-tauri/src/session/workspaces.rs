@@ -6,7 +6,11 @@ use uuid::Uuid;
 impl SessionManager {
     pub(crate) fn save_workspaces(&self) {
         let workspaces = self.workspaces.read().clone();
-        if let Err(err) = super::storage::write_json(&self.paths.workspaces_file(), &workspaces) {
+        if let Err(err) = super::storage::write_json_encrypted(
+            &self.paths.workspaces_file(),
+            &workspaces,
+            &self.vault,
+        ) {
             tracing::warn!("The workspaces were not saved: {}", err);
         }
     }

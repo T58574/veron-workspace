@@ -47,6 +47,13 @@ pub struct AppState {
     /// Shutdown handle for dynamically spawned LAN listeners (when started on loopback).
     pub lan_shutdown: Arc<parking_lot::Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     pub tunnel_supervisor: Arc<crate::reverse_tunnel::ReverseTunnelSupervisor>,
+    pub updater: Arc<crate::updater::UpdaterManager>,
+    pub daemon_mode: bool,
+    pub shutdown_tx: Arc<tokio::sync::watch::Sender<bool>>,
+    /// Broadcast channel relaying BrowserEvents from a detached daemon to an attached GUI shell.
+    pub gui_bridge_tx: tokio::sync::broadcast::Sender<BrowserEvent>,
+    /// Number of currently connected desktop GUI bridge streams.
+    pub gui_bridge_clients: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl AppState {
@@ -54,6 +61,32 @@ impl AppState {
     /// address at startup, or capable of dynamically binding LAN interfaces on demand).
     pub fn is_lan_capable(&self) -> bool {
         true
+    }
+
+    /// True when either an in-process GUI or a detached GUI bridge client is attached.
+    pub fn has_gui(&self) -> bool {
+        self.browser_proxy.is_some()
+            || self
+                .gui_bridge_clients
+                .load(std::sync::atomic::Ordering::Relaxed)
+                > 0
+    }
+
+    /// Dispatches a `BrowserEvent` to either the in-process event loop or the attached GUI bridge.
+    pub fn send_browser_event(&self, event: BrowserEvent) -> bool {
+        if let Some(ref proxy) = self.browser_proxy {
+            let _ = proxy.send_event(event);
+            return true;
+        }
+        if self
+            .gui_bridge_clients
+            .load(std::sync::atomic::Ordering::Relaxed)
+            > 0
+        {
+            let _ = self.gui_bridge_tx.send(event);
+            return true;
+        }
+        false
     }
 
     #[cfg(test)]
@@ -68,6 +101,9 @@ impl AppState {
     /// test.
     #[cfg(test)]
     pub fn for_test_with_token(manager: Arc<SessionManager>, token: &str) -> Self {
+        let updates_dir = manager.paths().updates_dir();
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        let (gui_bridge_tx, _) = tokio::sync::broadcast::channel(64);
         Self {
             manager,
             port: DEFAULT_PORT,
@@ -78,6 +114,11 @@ impl AppState {
             bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             lan_shutdown: Arc::new(parking_lot::Mutex::new(None)),
             tunnel_supervisor: crate::reverse_tunnel::ReverseTunnelSupervisor::new(),
+            updater: Arc::new(crate::updater::UpdaterManager::new(updates_dir)),
+            daemon_mode: false,
+            shutdown_tx: Arc::new(shutdown_tx),
+            gui_bridge_tx,
+            gui_bridge_clients: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 }
@@ -275,6 +316,44 @@ pub fn create_router(state: AppState) -> Router {
             post(handlers::system::show_window_handler),
         )
         .route(
+            "/api/system/logs/open",
+            post(handlers::system::open_logs_folder_handler),
+        )
+        .route(
+            "/api/system/shutdown",
+            post(handlers::system::shutdown_server_handler),
+        )
+        .route(
+            "/api/system/heartbeat",
+            post(handlers::system::heartbeat_handler),
+        )
+        // Detached GUI bridge routes (Daemon <-> Desktop GUI shell)
+        .route(
+            "/api/gui-bridge/events",
+            get(handlers::system::gui_bridge_events_handler),
+        )
+        .route(
+            "/api/gui-bridge/state",
+            post(handlers::system::gui_bridge_state_handler),
+        )
+        // Auto-updater routes
+        .route(
+            "/api/updater/status",
+            get(handlers::updater::get_updater_status),
+        )
+        .route(
+            "/api/updater/check",
+            post(handlers::updater::check_updates_handler),
+        )
+        .route(
+            "/api/updater/download",
+            post(handlers::updater::download_update_handler),
+        )
+        .route(
+            "/api/updater/apply",
+            post(handlers::updater::apply_update_handler),
+        )
+        .route(
             "/api/settings",
             get(handlers::system::get_settings_handler)
                 .post(handlers::system::update_settings_handler),
@@ -308,6 +387,10 @@ pub fn create_router(state: AppState) -> Router {
             "/api/sessions/{id}/export",
             get(handlers::sessions::export_session_history),
         )
+        .route(
+            "/api/sessions/{id}/dismiss-restored",
+            post(handlers::sessions::dismiss_restored_command),
+        )
         // Capture & screenshot upload routes
         .route(
             "/api/upload",
@@ -326,6 +409,14 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/captures/cleanup",
             post(handlers::captures::cleanup_captures_handler),
+        )
+        .route(
+            "/api/captures/stats",
+            get(handlers::captures::get_capture_stats_handler),
+        )
+        .route(
+            "/api/captures/prune-ttl",
+            post(handlers::captures::prune_remote_captures_handler),
         )
         .route(
             "/api/captures/open",
@@ -564,8 +655,8 @@ pub async fn static_file_handler(
     // 1. Only allow disk dist/ overrides in debug builds or explicit dev opt-in.
     //    In release builds, serving ./dist from an arbitrary CWD would expose
     //    window.__VERON_TOKEN__ to untrusted files in that directory.
-    let allow_disk_dist = cfg!(debug_assertions)
-        || std::env::var("VERON_DEV_DIST").ok().as_deref() == Some("1");
+    let allow_disk_dist =
+        cfg!(debug_assertions) || std::env::var("VERON_DEV_DIST").ok().as_deref() == Some("1");
     let disk_roots = [
         std::path::PathBuf::from("./dist"),
         std::path::PathBuf::from("../dist"),

@@ -94,7 +94,10 @@ mod tests {
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(raw)
             .expect("valid base64");
-        assert_eq!(String::from_utf8(decoded).unwrap(), "/home/example/my project");
+        assert_eq!(
+            String::from_utf8(decoded).unwrap(),
+            "/home/example/my project"
+        );
     }
 
     #[test]

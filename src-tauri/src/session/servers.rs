@@ -19,13 +19,13 @@ pub fn get_veron_ssh_dir() -> PathBuf {
         tracing::warn!(path = %dir.display(), error = %e, "Failed to create SSH key directory");
     }
     // This directory holds the Veron SSH private key. Restrict it to the
-    // owner so co-tenants on the same host cannot read it.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)) {
-            tracing::warn!(path = %dir.display(), error = %e, "Failed to restrict SSH key directory permissions");
-        }
+    // owner on both Unix (0o700) and Windows (owner-only NTFS DACL).
+    if let Err(e) = crate::win_platform::restrict_path_to_current_user(&dir) {
+        tracing::warn!(
+            path = %dir.display(),
+            error = %e,
+            "Failed to restrict SSH key directory permissions"
+        );
     }
     dir
 }
@@ -64,6 +64,7 @@ pub fn ensure_veron_ssh_key() -> Result<(PathBuf, String), String> {
         if !status.success() {
             return Err("ssh-keygen exited with non-zero status".to_string());
         }
+        let _ = crate::win_platform::restrict_path_to_current_user(&private_key);
     }
 
     let pub_content = std::fs::read_to_string(&public_key)
@@ -80,7 +81,9 @@ pub fn normalize_ssh_path(p: &std::path::Path) -> String {
 impl SessionManager {
     pub(crate) fn save_servers(&self) {
         let servers = self.servers.read().clone();
-        if let Err(err) = super::storage::write_json(&self.paths.servers_file(), &servers) {
+        if let Err(err) =
+            super::storage::write_json_encrypted(&self.paths.servers_file(), &servers, &self.vault)
+        {
             tracing::warn!("The servers were not saved: {}", err);
         }
     }

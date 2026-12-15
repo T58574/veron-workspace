@@ -222,8 +222,16 @@ pub fn sync_capture_to_remote(
     let b64_file = base64::engine::general_purpose::STANDARD.encode(filename.as_bytes());
     let python_code = format!(
         r#"import os, sys, base64
+os.umask(0o077)
 d = base64.b64decode('{b64_dir}').decode('utf-8', 'ignore')
-os.makedirs(d, exist_ok=True)
+os.makedirs(d, mode=0o700, exist_ok=True)
+try:
+    os.chmod(d, 0o700)
+    parent = os.path.dirname(d)
+    if os.path.basename(parent) == '.veron':
+        os.chmod(parent, 0o700)
+except Exception:
+    pass
 dest = os.path.join(d, base64.b64decode('{b64_file}').decode('utf-8', 'ignore'))
 with open(dest, 'wb') as f:
     while True:
@@ -231,6 +239,10 @@ with open(dest, 'wb') as f:
         if not chunk:
             break
         f.write(chunk)
+try:
+    os.chmod(dest, 0o600)
+except Exception:
+    pass
 "#
     );
     let remote_cmd = crate::remote_exec::python_exec_command(&python_code);
@@ -551,6 +563,133 @@ print(json.dumps({{"deleted_count": deleted_count, "freed_bytes": freed_bytes}})
         .unwrap_or(trimmed);
 
     let parsed: PyClearResult = serde_json::from_str(json_line).unwrap_or(PyClearResult {
+        deleted_count: 0,
+        freed_bytes: 0,
+    });
+
+    Ok(RemoteCapturesClearResult {
+        server_id: server.id.clone(),
+        server_name: server.name.clone(),
+        deleted_count: parsed.deleted_count,
+        freed_bytes: parsed.freed_bytes,
+    })
+}
+
+/// Prunes expired screenshots on a remote SSH server (older than `older_than_hours`),
+/// scanning both `<default_cwd>/.veron/captures` and `~/.veron/captures` for the
+/// logged-in remote user, and tightening directory permissions to `0700`.
+pub fn prune_remote_captures(
+    server: &crate::session::RemoteServer,
+    older_than_hours: u64,
+) -> Result<RemoteCapturesClearResult, String> {
+    if older_than_hours == 0 {
+        return Ok(RemoteCapturesClearResult {
+            server_id: server.id.clone(),
+            server_name: server.name.clone(),
+            deleted_count: 0,
+            freed_bytes: 0,
+        });
+    }
+
+    let cwd_escaped = server
+        .default_cwd
+        .as_deref()
+        .map(|c| c.trim().trim_end_matches('/'))
+        .filter(|c| !c.is_empty())
+        .unwrap_or("");
+    let cutoff_secs = older_than_hours.saturating_mul(3600);
+
+    let python_code = format!(
+        r#"import os, time, json, base64
+
+def b64(x):
+    return base64.b64decode(x).decode('utf-8', 'ignore')
+
+candidates = []
+custom_cwd = b64({cwd})
+if custom_cwd:
+    cand_custom = os.path.join(custom_cwd, '.veron', 'captures')
+    if os.path.isdir(cand_custom):
+        candidates.append(cand_custom)
+
+home_captures = os.path.expanduser('~/.veron/captures')
+if os.path.isdir(home_captures) and home_captures not in candidates:
+    candidates.append(home_captures)
+
+valid_exts = {{'.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.bmp'}}
+now = time.time()
+cutoff = {cutoff}
+deleted_count = 0
+freed_bytes = 0
+
+for cdir in candidates:
+    try:
+        os.chmod(cdir, 0o700)
+        parent = os.path.dirname(cdir)
+        if os.path.basename(parent) == '.veron':
+            os.chmod(parent, 0o700)
+    except Exception:
+        pass
+    try:
+        with os.scandir(cdir) as it:
+            for e in it:
+                if not e.is_file() or e.name.startswith('.'):
+                    continue
+                _, ext = os.path.splitext(e.name.lower())
+                if ext not in valid_exts:
+                    continue
+                try:
+                    st = e.stat()
+                    if now - st.st_mtime >= cutoff:
+                        os.remove(e.path)
+                        deleted_count += 1
+                        freed_bytes += st.st_size
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+print(json.dumps({{"deleted_count": deleted_count, "freed_bytes": freed_bytes}}))
+"#,
+        cwd = crate::remote_exec::b64_literal(cwd_escaped),
+        cutoff = cutoff_secs
+    );
+
+    let remote_cmd = crate::remote_exec::python_exec_command(&python_code);
+    let mut cmd = crate::ssh::SshOptions::one_shot(6).base_command(server);
+    cmd.arg(remote_cmd);
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to spawn SSH prune process: {}", e))?;
+
+    if !output.status.success() {
+        let err_msg = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Remote captures prune failed (code {}): {}",
+            output.status,
+            err_msg.trim()
+        ));
+    }
+
+    let out_str = String::from_utf8_lossy(&output.stdout);
+    let trimmed = out_str.trim();
+
+    #[derive(Deserialize)]
+    struct PyPruneResult {
+        deleted_count: usize,
+        freed_bytes: u64,
+    }
+
+    let json_line = trimmed
+        .lines()
+        .rev()
+        .find(|l| l.trim().starts_with('{') && l.trim().ends_with('}'))
+        .unwrap_or(trimmed);
+
+    let parsed: PyPruneResult = serde_json::from_str(json_line).unwrap_or(PyPruneResult {
         deleted_count: 0,
         freed_bytes: 0,
     });

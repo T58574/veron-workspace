@@ -191,7 +191,10 @@ fn resolve_local_bridge_bundle(paths: &VeronPaths) -> Option<LocalBridgeBundle> 
             cwd.join("veron-bridge/target/x86_64-unknown-linux-gnu/release/veron-bridge"),
             "local",
         ));
-        candidates.push((cwd.join("veron-bridge/target/release/veron-bridge"), "local"));
+        candidates.push((
+            cwd.join("veron-bridge/target/release/veron-bridge"),
+            "local",
+        ));
         candidates.push((
             cwd.join("../veron-bridge/target/release/veron-bridge"),
             "local",
@@ -227,10 +230,7 @@ pub(crate) fn parse_sha256sums_entry(contents: &str, filename: &str) -> Option<S
             .trim()
             .trim_start_matches('*')
             .trim_start_matches("./");
-        if name == filename
-            && hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if name == filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Some(hash.to_ascii_lowercase());
         }
     }
@@ -251,8 +251,7 @@ pub(crate) fn extract_bridge_tar_gz(
     let mut mind_bytes: Option<Vec<u8>> = None;
 
     for entry_res in entries {
-        let mut entry =
-            entry_res.map_err(|e| format!("Corrupt entry in bridge archive: {}", e))?;
+        let mut entry = entry_res.map_err(|e| format!("Corrupt entry in bridge archive: {}", e))?;
         if !entry.header().entry_type().is_file() {
             continue;
         }
@@ -283,7 +282,10 @@ pub(crate) fn extract_bridge_tar_gz(
             return Err(format!("Archive entry {} exceeds size limit", name));
         }
         if !is_linux_elf_bytes(&buf) {
-            return Err(format!("Archive entry {} is not a valid Linux ELF binary", name));
+            return Err(format!(
+                "Archive entry {} is not a valid Linux ELF binary",
+                name
+            ));
         }
 
         if name == "veron-bridge" {
@@ -446,10 +448,7 @@ async fn load_bridge_bundle(
             let bridge_bytes = std::fs::read(&local.bridge_path).map_err(|e| {
                 VeronError::internal(format!("Failed to read veron-bridge binary: {}", e))
             })?;
-            let mind_bytes = local
-                .mind_path
-                .as_ref()
-                .and_then(|p| std::fs::read(p).ok());
+            let mind_bytes = local.mind_path.as_ref().and_then(|p| std::fs::read(p).ok());
             return Ok(BridgeBytesBundle {
                 bridge_bytes,
                 mind_bytes,
@@ -633,9 +632,7 @@ fn deploy_remote_bridge(
                 "en" | "english" => "en",
                 "ru" | "russian" => "ru",
                 _ => {
-                    return Err(VeronError::bad_request(
-                        "BOT_LANG must be 'en' or 'ru'",
-                    ));
+                    return Err(VeronError::bad_request("BOT_LANG must be 'en' or 'ru'"));
                 }
             };
             env_updates.insert(
@@ -1096,7 +1093,11 @@ ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *veron-bridge-x
             "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
         );
         assert!(parse_sha256sums_entry(sample, "missing.tar.gz").is_none());
-        assert!(parse_sha256sums_entry("not-a-hash  veron-bridge-x86_64-unknown-linux-gnu.tar.gz", BRIDGE_ARCHIVE_NAME).is_none());
+        assert!(parse_sha256sums_entry(
+            "not-a-hash  veron-bridge-x86_64-unknown-linux-gnu.tar.gz",
+            BRIDGE_ARCHIVE_NAME
+        )
+        .is_none());
     }
 
     #[test]

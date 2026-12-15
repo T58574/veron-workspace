@@ -262,7 +262,10 @@ pub fn prepare_remote_tunnel(
     preferred_port: u16,
 ) -> u16 {
     let token_step = match token.filter(|t| !t.trim().is_empty()) {
-        Some(t) => format!("(umask 077 && printf '%s' {} > ~/.veron/token) && ", shell_escape(t)),
+        Some(t) => format!(
+            "(umask 077 && printf '%s' {} > ~/.veron/token) && ",
+            shell_escape(t)
+        ),
         None => String::new(),
     };
     let end_port = preferred_port.saturating_add(32);

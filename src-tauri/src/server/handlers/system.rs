@@ -19,6 +19,26 @@ pub struct UpdateSettingsPayload {
     pub theme_mode: Option<String>,
     #[serde(default)]
     pub custom_accent: Option<String>,
+    #[serde(default)]
+    pub capture_ttl_hours: Option<u64>,
+    #[serde(default)]
+    pub capture_auto_clean_remote: Option<bool>,
+    #[serde(default)]
+    pub daemon_mode_enabled: Option<bool>,
+    #[serde(default)]
+    pub restore_sessions_on_startup: Option<bool>,
+    #[serde(default)]
+    pub auto_check_updates: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ShutdownPayload {
+    #[serde(default = "default_true_flag")]
+    pub save_snapshot: bool,
+}
+
+fn default_true_flag() -> bool {
+    true
 }
 
 pub async fn get_system_info(State(state): State<AppState>) -> Json<SystemInfo> {
@@ -108,6 +128,15 @@ pub async fn get_system_info(State(state): State<AppState>) -> Json<SystemInfo> 
         interfaces,
         active_workspace_id: active_state.workspace_id,
         active_session_id: active_state.session_id,
+        version: crate::updater::CURRENT_VERSION.to_string(),
+        data_dir: state
+            .manager
+            .paths()
+            .root()
+            .to_string_lossy()
+            .replace('\\', "/"),
+        install_mode: crate::session::paths::VeronPaths::detect_install_mode(),
+        daemon_mode: state.daemon_mode,
     })
 }
 
@@ -169,6 +198,21 @@ pub async fn update_settings_handler(
         } else {
             Some(trimmed)
         };
+    }
+    if let Some(ttl_hours) = payload.capture_ttl_hours {
+        current_settings.capture_ttl_hours = ttl_hours.min(24 * 365);
+    }
+    if let Some(auto_remote) = payload.capture_auto_clean_remote {
+        current_settings.capture_auto_clean_remote = auto_remote;
+    }
+    if let Some(daemon) = payload.daemon_mode_enabled {
+        current_settings.daemon_mode_enabled = daemon;
+    }
+    if let Some(restore) = payload.restore_sessions_on_startup {
+        current_settings.restore_sessions_on_startup = restore;
+    }
+    if let Some(auto_upd) = payload.auto_check_updates {
+        current_settings.auto_check_updates = auto_upd;
     }
     let updated = state.manager.update_settings(current_settings);
     Ok(Json(updated))
@@ -351,10 +395,139 @@ pub async fn toggle_reverse_tunnel_handler(
 }
 
 pub async fn show_window_handler(State(state): State<AppState>) -> StatusCode {
-    if let Some(ref proxy) = state.browser_proxy {
-        let _ = proxy.send_event(crate::browser::BrowserEvent::TrayShow);
+    if state.send_browser_event(crate::browser::BrowserEvent::TrayShow) {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     }
+}
+
+pub async fn open_logs_folder_handler(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let logs_dir = state.manager.paths().logs_dir();
+    let _ = std::fs::create_dir_all(&logs_dir);
+    crate::open_folder::reveal_folder(&logs_dir)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "opened": true })))
+}
+
+pub async fn shutdown_server_handler(
+    State(state): State<AppState>,
+    payload: Option<Json<ShutdownPayload>>,
+) -> Json<serde_json::Value> {
+    let save = payload.map(|p| p.save_snapshot).unwrap_or(true);
+    if save {
+        if let Err(err) = state.manager.save_session_snapshot() {
+            tracing::warn!("Snapshot save on shutdown failed: {}", err);
+        }
+    }
+    let state_clone = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        state_clone.send_browser_event(crate::browser::BrowserEvent::ShutdownGui);
+        let _ = state_clone.shutdown_tx.send(true);
+    });
+    Json(serde_json::json!({ "shutting_down": true, "saved_snapshot": save }))
+}
+
+pub async fn heartbeat_handler() -> StatusCode {
+    StatusCode::NO_CONTENT
+}
+
+struct GuiBridgeGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for GuiBridgeGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// NDJSON event stream consumed by a detached desktop GUI shell to receive
+/// tray/window/native-browser commands from the background Veron daemon.
+pub async fn gui_bridge_events_handler(
+    State(state): State<AppState>,
+) -> impl axum::response::IntoResponse {
+    use axum::body::Body;
+    use axum::http::header;
+
+    state
+        .gui_bridge_clients
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let guard = GuiBridgeGuard(state.gui_bridge_clients.clone());
+    let rx = state.gui_bridge_tx.subscribe();
+    let shutdown_rx = state.shutdown_tx.subscribe();
+
+    let stream = async_stream_ndjson(rx, shutdown_rx, guard);
+    (
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        Body::from_stream(stream),
+    )
+}
+
+fn async_stream_ndjson(
+    mut rx: tokio::sync::broadcast::Receiver<crate::browser::BrowserEvent>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    guard: GuiBridgeGuard,
+) -> impl futures::Stream<Item = Result<axum::body::Bytes, std::io::Error>> {
+    let (tx, stream_rx) =
+        tokio::sync::mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(32);
+    tokio::spawn(async move {
+        let _guard = guard;
+        // Send an initial newline keepalive so the HTTP response headers flush immediately.
+        if tx
+            .send(Ok(axum::body::Bytes::from_static(b"\n")))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        loop {
+            tokio::select! {
+                ev = rx.recv() => {
+                    match ev {
+                        Ok(event) => {
+                            if let Ok(mut line) = serde_json::to_string(&event) {
+                                line.push('\n');
+                                if tx.send(Ok(axum::body::Bytes::from(line))).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        if let Ok(mut line) = serde_json::to_string(&crate::browser::BrowserEvent::ShutdownGui) {
+                            line.push('\n');
+                            let _ = tx.send(Ok(axum::body::Bytes::from(line))).await;
+                        }
+                        break;
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_secs(20)) => {
+                    if tx.send(Ok(axum::body::Bytes::from_static(b"\n"))).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    futures::stream::unfold(stream_rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    })
+}
+
+pub async fn gui_bridge_state_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<crate::browser::BrowserState>,
+) -> StatusCode {
+    *state.browser_state.write() = payload;
+    StatusCode::NO_CONTENT
 }

@@ -100,11 +100,15 @@ fn canonicalize_for_policy(path: &StdPath) -> Result<PathBuf, VeronError> {
     let mut cur = path.to_path_buf();
     while !cur.exists() {
         let Some(name) = cur.file_name() else {
-            return Err(VeronError::bad_request("Cannot resolve parent directory for config path"));
+            return Err(VeronError::bad_request(
+                "Cannot resolve parent directory for config path",
+            ));
         };
         tail.push(name.to_os_string());
         if !cur.pop() {
-            return Err(VeronError::bad_request("Cannot resolve parent directory for config path"));
+            return Err(VeronError::bad_request(
+                "Cannot resolve parent directory for config path",
+            ));
         }
     }
     let mut resolved = cur
@@ -750,7 +754,8 @@ pub async fn get_config_content_handler(
             .map_err(|e| VeronError::internal(e.to_string()))??
     } else {
         let path = config.path.clone();
-        let allowed_roots = crate::server::handlers::files::confinement::local_fs_allowed_roots(&state.manager);
+        let allowed_roots =
+            crate::server::handlers::files::confinement::local_fs_allowed_roots(&state.manager);
         tokio::task::spawn_blocking(move || {
             let resolved = expand_local_path(&path)?;
             ensure_path_confined(&resolved, &allowed_roots)?;
@@ -798,7 +803,8 @@ pub async fn save_config_content_handler(
             Err(e) => return VeronError::internal(e.to_string()).into_response(),
         }
     } else {
-        let allowed_roots = crate::server::handlers::files::confinement::local_fs_allowed_roots(&state.manager);
+        let allowed_roots =
+            crate::server::handlers::files::confinement::local_fs_allowed_roots(&state.manager);
         match tokio::task::spawn_blocking(move || {
             let resolved = expand_local_path(&path).map_err(LocalWriteError::Error)?;
             ensure_path_confined(&resolved, &allowed_roots).map_err(LocalWriteError::Error)?;

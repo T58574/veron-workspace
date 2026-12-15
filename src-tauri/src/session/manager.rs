@@ -2,10 +2,11 @@ use super::ansi::strip_ansi_escapes;
 use super::paths::VeronPaths;
 use super::storage::{
     load_or_init_configs, load_or_init_servers, load_or_init_settings, load_or_init_workspaces,
+    read_json_encrypted,
 };
 use super::types::{
-    default_owner_id, ActiveState, NamedConfig, RemoteServer, Session, SessionInfo, VeronSettings,
-    Workspace,
+    default_owner_id, ActiveState, CaptureStats, NamedConfig, RemoteServer, Session, SessionInfo,
+    VeronSettings, Workspace,
 };
 use crate::pty::PtyInstance;
 
@@ -209,7 +210,73 @@ fn spawn_ssh_disconnect_watcher(
     });
 }
 
-/// Follows the OSC 0 / OSC 2 titles of a session.
+/// Decodes an OSC 7 (`file://host/path`) or OSC 9;9 (`C:\path`) working directory payload.
+pub fn parse_osc_cwd(osc_kind: u8, payload: &str) -> Option<String> {
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    match osc_kind {
+        // OSC 7: file://<host>/<drive>/<dir> or file://<host>/<dir>
+        7 => {
+            let rest = trimmed.strip_prefix("file://")?;
+            let path_part = {
+                let idx = rest.find('/')?;
+                &rest[idx..]
+            };
+            let decoded = percent_decode(path_part);
+            // Windows file URLs arrive as `/C:/Users/...` -> strip leading `/`
+            let normalized = if decoded.len() >= 3
+                && decoded.as_bytes()[0] == b'/'
+                && decoded.as_bytes()[1].is_ascii_alphabetic()
+                && decoded.as_bytes()[2] == b':'
+            {
+                decoded[1..].replace('/', "\\")
+            } else {
+                decoded
+            };
+            if normalized.is_empty() {
+                None
+            } else {
+                Some(normalized)
+            }
+        }
+        // OSC 9;9: Windows Terminal / PowerShell CWD notification (`9;9;C:\path`)
+        9 => {
+            let path = trimmed.strip_prefix("9;")?.trim();
+            if path.is_empty() {
+                None
+            } else {
+                Some(path.to_string())
+            }
+        }
+        _ => None,
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Follows OSC 0 / OSC 2 titles and OSC 7 / OSC 9;9 live working directory
+/// announcements from a session.
 ///
 /// The parser is tied to the output stream, not to the PTY: a reconnected
 /// session keeps both its scrollback and this task, and the new SSH process
@@ -217,48 +284,63 @@ fn spawn_ssh_disconnect_watcher(
 fn spawn_title_parser(
     mut output_rx: broadcast::Receiver<crate::session::OutputChunk>,
     active_title: Arc<Mutex<Option<String>>>,
+    live_cwd: Arc<Mutex<String>>,
 ) {
     tokio::spawn(async move {
         let mut osc_buf: Vec<u8> = Vec::new();
-        let mut in_osc = false;
+        let mut osc_kind: Option<u8> = None;
 
         loop {
             match output_rx.recv().await {
                 Ok(chunk) => {
-                    // Parse OSC 0 / OSC 2 for dynamic terminal titles from ConPTY
+                    // Parse OSC 0 / 2 (title) and OSC 7 / 9;9 (CWD) sequences
                     let data = &chunk.data;
                     let mut i = 0;
                     while i < data.len() {
-                        if !in_osc {
-                            if data[i] == 0x1b
-                                && i + 3 < data.len()
-                                && data[i + 1] == b']'
-                                && (data[i + 2] == b'0' || data[i + 2] == b'2')
-                                && data[i + 3] == b';'
-                            {
-                                in_osc = true;
-                                osc_buf.clear();
-                                i += 4;
-                                continue;
+                        if osc_kind.is_none() {
+                            if data[i] == 0x1b && i + 3 < data.len() && data[i + 1] == b']' {
+                                let kind = match (data[i + 2], data[i + 3]) {
+                                    (b'0', b';') => Some(0u8),
+                                    (b'2', b';') => Some(2u8),
+                                    (b'7', b';') => Some(7u8),
+                                    (b'9', b';') => Some(9u8),
+                                    _ => None,
+                                };
+                                if let Some(k) = kind {
+                                    osc_kind = Some(k);
+                                    osc_buf.clear();
+                                    i += 4;
+                                    continue;
+                                }
                             }
-                        } else {
+                        } else if let Some(kind) = osc_kind {
                             if data[i] == 0x07
                                 || (data[i] == 0x1b && i + 1 < data.len() && data[i + 1] == b'\\')
                             {
-                                in_osc = false;
-                                if let Ok(raw_title) = std::str::from_utf8(&osc_buf) {
-                                    let proc = extract_process_from_title(raw_title);
-                                    *active_title.lock() = proc;
+                                osc_kind = None;
+                                if let Ok(raw) = std::str::from_utf8(&osc_buf) {
+                                    match kind {
+                                        0 | 2 => {
+                                            let proc = extract_process_from_title(raw);
+                                            *active_title.lock() = proc;
+                                        }
+                                        7 | 9 => {
+                                            if let Some(cwd) = parse_osc_cwd(kind, raw) {
+                                                *live_cwd.lock() = cwd;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
                                 }
                                 osc_buf.clear();
                                 if data[i] == 0x1b {
                                     i += 2;
                                     continue;
                                 }
-                            } else if osc_buf.len() < 256 {
+                            } else if osc_buf.len() < 512 {
                                 osc_buf.push(data[i]);
                             } else {
-                                in_osc = false;
+                                osc_kind = None;
                                 osc_buf.clear();
                             }
                         }
@@ -279,48 +361,79 @@ pub struct SessionManager {
     pub(crate) sessions: Arc<RwLock<HashMap<String, Arc<Session>>>>,
     pub(crate) workspaces: Arc<RwLock<Vec<Workspace>>>,
     pub(crate) active_state: Arc<RwLock<ActiveState>>,
-    /// The layout of the `.veron` directory: the owner of every path.
+    /// The layout of the data directory: the owner of every path.
     pub(crate) paths: VeronPaths,
+    /// Transparent AES-256-GCM + DPAPI/owner-only vault for persisted state.
+    pub(crate) vault: crate::crypto::StateVault,
     pub(crate) settings: Arc<RwLock<VeronSettings>>,
     pub(crate) servers: Arc<RwLock<Vec<RemoteServer>>>,
     pub(crate) configs: Arc<RwLock<Vec<NamedConfig>>>,
+    pub(crate) capture_stats: Arc<RwLock<CaptureStats>>,
     pub(crate) active_capture_syncs: Arc<parking_lot::Mutex<std::collections::HashSet<String>>>,
 }
 
 impl SessionManager {
+    #[allow(dead_code)]
     pub fn new() -> Self {
-        Self::with_paths(VeronPaths::from_cwd())
+        Self::with_paths(VeronPaths::resolve(None))
     }
 
     /// Builds a manager whose state lives in the given layout.
     ///
-    /// The production entry point uses `.veron/` inside the current working
-    /// directory; the tests point it at a temporary directory.
+    /// The production entry point uses [`VeronPaths::resolve`]; the tests
+    /// point it at a temporary directory.
     pub fn with_paths(paths: VeronPaths) -> Self {
+        let _ = std::fs::create_dir_all(paths.root());
+        let _ = crate::win_platform::restrict_path_to_current_user(paths.root());
         let _ = std::fs::create_dir_all(paths.captures());
+        let _ = crate::win_platform::restrict_path_to_current_user(&paths.captures());
         // The downloads of the built-in browser land next to the captures.
         let _ = std::fs::create_dir_all(paths.downloads());
+
+        let vault = match crate::crypto::StateVault::load_or_create(paths.root()) {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::warn!(
+                    "Failed to initialize StateVault ({}), falling back to ephemeral key",
+                    err
+                );
+                crate::crypto::StateVault::ephemeral()
+            }
+        };
 
         let settings_file = paths.settings_file();
         let servers_file = paths.servers_file();
         let configs_file = paths.configs_file();
         let workspaces_file = paths.workspaces_file();
+        let capture_stats_file = paths.capture_stats_file();
 
-        let settings = load_or_init_settings(&settings_file);
-        let servers = load_or_init_servers(&servers_file);
-        let configs = load_or_init_configs(&configs_file);
+        let settings = load_or_init_settings(&settings_file, &vault);
+        let servers = load_or_init_servers(&servers_file, &vault);
+        let configs = load_or_init_configs(&configs_file, &vault);
+        let capture_stats = read_json_encrypted::<CaptureStats>(&capture_stats_file, &vault)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+
         let default_cwd = settings
             .default_cwd
             .as_ref()
             .filter(|p| !p.trim().is_empty())
             .cloned()
             .unwrap_or_else(|| {
-                std::env::current_dir()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_else(|_| DEFAULT_FALLBACK_CWD.to_string())
+                std::env::var("USERPROFILE")
+                    .or_else(|_| std::env::var("HOME"))
+                    .ok()
+                    .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).is_dir())
+                    .or_else(|| {
+                        std::env::current_dir()
+                            .ok()
+                            .map(|p| p.to_string_lossy().to_string())
+                    })
+                    .unwrap_or_else(|| DEFAULT_FALLBACK_CWD.to_string())
             });
 
-        let mut workspaces = load_or_init_workspaces(&workspaces_file, &default_cwd);
+        let mut workspaces = load_or_init_workspaces(&workspaces_file, &default_cwd, &vault);
         if let Some(ref custom_cwd) = settings.default_cwd {
             if !custom_cwd.trim().is_empty() {
                 if let Some(ws) = workspaces.iter_mut().find(|w| w.id == "default") {
@@ -339,9 +452,11 @@ impl SessionManager {
                 session_id: None,
             })),
             paths,
+            vault,
             settings: Arc::new(RwLock::new(settings)),
             servers: Arc::new(RwLock::new(servers)),
             configs: Arc::new(RwLock::new(configs)),
+            capture_stats: Arc::new(RwLock::new(capture_stats)),
             active_capture_syncs: Arc::new(parking_lot::Mutex::new(
                 std::collections::HashSet::new(),
             )),
@@ -436,6 +551,38 @@ impl SessionManager {
         rows: u16,
         cols: u16,
     ) -> Result<SessionInfo, Box<dyn std::error::Error + Send + Sync>> {
+        self.create_session_with_restore(
+            None,
+            shell,
+            cwd,
+            name,
+            workspace_id,
+            init_cmd,
+            server_id,
+            owner_id,
+            rows,
+            cols,
+            None,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_session_with_restore(
+        &self,
+        forced_id: Option<String>,
+        shell: Option<String>,
+        cwd: Option<String>,
+        name: Option<String>,
+        workspace_id: Option<String>,
+        init_cmd: Option<String>,
+        server_id: Option<String>,
+        owner_id: Option<String>,
+        rows: u16,
+        cols: u16,
+        restored_scrollback: Option<Vec<u8>>,
+        restored_command: Option<String>,
+    ) -> Result<SessionInfo, Box<dyn std::error::Error + Send + Sync>> {
         let owner = owner_id.unwrap_or_else(default_owner_id);
         let shell_cmd = shell.unwrap_or_else(|| {
             if cfg!(target_os = "windows") {
@@ -467,7 +614,9 @@ impl SessionManager {
             (dir, is_agy)
         };
 
-        let id = Uuid::new_v4().to_string();
+        let id = forced_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         let session_name = name.unwrap_or_else(|| {
             if is_antigravity {
                 "Antigravity".to_string()
@@ -477,15 +626,27 @@ impl SessionManager {
         });
 
         let (output, output_rx) = crate::session::output::SessionOutput::new();
+        if let Some(sb) = restored_scrollback {
+            if !sb.is_empty() {
+                let mut seeded = Vec::with_capacity(sb.len() + 64);
+                seeded.extend_from_slice(&sb);
+                seeded
+                    .extend_from_slice(b"\r\n\x1b[90m--- Session restored by Veron ---\x1b[0m\r\n");
+                output.seed_history(&seeded);
+            }
+        }
+
         let active_title = Arc::new(Mutex::new(None));
+        let live_cwd = Arc::new(Mutex::new(current_dir.clone()));
         let last_exit_code = Arc::new(std::sync::atomic::AtomicI32::new(0));
+        let restored_cmd_arc = Arc::new(Mutex::new(restored_command));
 
         let pty = PtyInstance::spawn(&shell_cmd, Some(&current_dir), rows, cols, output.clone())?;
 
-        // Parse OSC 0 / OSC 2 for dynamic terminal titles from ConPTY.
+        // Parse OSC 0 / 2 (titles) and OSC 7 / 9;9 (live CWD) from PTY output.
         // The scrollback itself is written by the PTY reader, before the
         // chunks reach the broadcast channel.
-        spawn_title_parser(output_rx, active_title.clone());
+        spawn_title_parser(output_rx, active_title.clone(), live_cwd.clone());
 
         let pty_mutex = Arc::new(Mutex::new(pty));
 
@@ -520,6 +681,7 @@ impl SessionManager {
             name: session_name,
             shell: shell_cmd,
             cwd: current_dir,
+            live_cwd,
             workspace_id: ws_id.clone(),
             server_id,
             owner_id: owner,
@@ -528,12 +690,22 @@ impl SessionManager {
             pty: pty_mutex,
             active_title,
             last_exit_code,
+            restored_command: restored_cmd_arc,
         });
 
         let info = session.to_info();
         self.sessions.write().insert(id.clone(), session);
         self.set_active_state(Some(ws_id), Some(id));
         Ok(info)
+    }
+
+    pub fn clear_restored_command(&self, id: &str) -> bool {
+        if let Some(session) = self.get_session(id) {
+            *session.restored_command.lock() = None;
+            true
+        } else {
+            false
+        }
     }
 
     /// Restarts the SSH process of a remote session under the same session id.
@@ -590,6 +762,7 @@ impl SessionManager {
             name: previous.name.clone(),
             shell: shell_cmd.to_string(),
             cwd: previous.cwd.clone(),
+            live_cwd: previous.live_cwd.clone(),
             workspace_id: previous.workspace_id.clone(),
             server_id: previous.server_id.clone(),
             owner_id: previous.owner_id.clone(),
@@ -598,6 +771,7 @@ impl SessionManager {
             pty: pty_mutex,
             active_title: previous.active_title.clone(),
             last_exit_code: previous.last_exit_code.clone(),
+            restored_command: previous.restored_command.clone(),
         });
 
         let info = session.to_info();
@@ -679,6 +853,7 @@ impl SessionManager {
                 name: new_name.trim().to_string(),
                 shell: session.shell.clone(),
                 cwd: session.cwd.clone(),
+                live_cwd: session.live_cwd.clone(),
                 workspace_id: session.workspace_id.clone(),
                 server_id: session.server_id.clone(),
                 owner_id: session.owner_id.clone(),
@@ -687,6 +862,7 @@ impl SessionManager {
                 pty: session.pty.clone(),
                 active_title: session.active_title.clone(),
                 last_exit_code: session.last_exit_code.clone(),
+                restored_command: session.restored_command.clone(),
             });
             sessions.insert(id.to_string(), updated);
             true
@@ -697,6 +873,9 @@ impl SessionManager {
 
     pub fn write_input(&self, id: &str, data: &[u8]) -> Result<(), String> {
         if let Some(session) = self.get_session(id) {
+            if data.contains(&b'\r') || data.contains(&b'\n') {
+                *session.restored_command.lock() = None;
+            }
             let pty = session.pty.lock();
             pty.write_input(data)
                 .map_err(|e| format!("Failed to write to PTY: {}", e))?;

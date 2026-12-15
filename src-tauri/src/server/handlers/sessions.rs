@@ -107,9 +107,13 @@ pub async fn reconnect_session(
         .get_server(&server_id)
         .ok_or_else(|| VeronError::not_found("Server not found"))?;
 
-    let ssh_cmd =
-        crate::server::handlers::servers::build_session_ssh_command(&state, &server, None, Some(&id))
-            .await;
+    let ssh_cmd = crate::server::handlers::servers::build_session_ssh_command(
+        &state,
+        &server,
+        None,
+        Some(&id),
+    )
+    .await;
 
     let manager = state.manager.clone();
     let info = tokio::task::spawn_blocking(move || manager.restart_session(&id, &ssh_cmd))
@@ -154,6 +158,17 @@ pub async fn send_session_input(
         .write_input(&id, payload.data.as_bytes())
         .map(|_| StatusCode::OK)
         .map_err(VeronError::bad_request)
+}
+
+pub async fn dismiss_restored_command(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, VeronError> {
+    if state.manager.clear_restored_command(&id) {
+        Ok(StatusCode::OK)
+    } else {
+        Err(VeronError::not_found("Session not found"))
+    }
 }
 
 pub async fn export_session_history(

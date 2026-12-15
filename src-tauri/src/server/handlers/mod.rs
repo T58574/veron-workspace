@@ -10,4 +10,5 @@ pub mod sessions;
 pub mod system;
 pub mod terminal_ws;
 pub mod tools;
+pub mod updater;
 pub mod workspaces;

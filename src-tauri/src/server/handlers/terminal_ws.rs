@@ -30,9 +30,7 @@ pub async fn ws_terminal_handler(
     State(state): State<AppState>,
 ) -> Response {
     if let Some(origin) = headers.get("origin") {
-        let lan_enabled = state
-            .lan_enabled
-            .load(std::sync::atomic::Ordering::Relaxed);
+        let lan_enabled = state.lan_enabled.load(std::sync::atomic::Ordering::Relaxed);
         if !crate::server::is_allowed_origin_with_lan(origin, lan_enabled) {
             tracing::warn!(
                 "WebSocket connection rejected: disallowed origin {:?}",

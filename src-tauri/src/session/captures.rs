@@ -20,11 +20,6 @@ impl SessionManager {
         self.paths.captures().clone()
     }
 
-    /// The folder the built-in browser writes its downloads to.
-    pub fn get_downloads_dir(&self) -> PathBuf {
-        self.paths.downloads().clone()
-    }
-
     pub fn save_single_image(
         &self,
         base64_data: &str,
@@ -68,6 +63,7 @@ impl SessionManager {
 
         std::fs::write(&target_path, &bytes)
             .map_err(|e| format!("Failed to save image file: {}", e))?;
+        let _ = crate::win_platform::restrict_path_to_current_user(&target_path);
 
         let full_path_buf = target_path
             .canonicalize()
@@ -105,6 +101,7 @@ impl SessionManager {
             .replace('\\', "/")
     }
 
+    #[cfg(test)]
     pub fn save_image_and_paste(
         &self,
         base64_data: &str,
@@ -113,7 +110,30 @@ impl SessionManager {
         paste_to_terminal: bool,
         path_format: Option<&str>,
     ) -> Result<SavedCapture, String> {
+        self.save_image_and_paste_with_stats(
+            base64_data,
+            custom_name,
+            session_id,
+            paste_to_terminal,
+            path_format,
+            None,
+        )
+    }
+
+    pub fn save_image_and_paste_with_stats(
+        &self,
+        base64_data: &str,
+        custom_name: Option<&str>,
+        session_id: Option<&str>,
+        paste_to_terminal: bool,
+        path_format: Option<&str>,
+        original_size_bytes: Option<u64>,
+    ) -> Result<SavedCapture, String> {
         let (mut capture, bytes) = self.save_single_image(base64_data, custom_name, session_id)?;
+        let optimized_bytes = bytes.len() as u64;
+        let orig_bytes = original_size_bytes
+            .filter(|&n| n >= optimized_bytes)
+            .unwrap_or(optimized_bytes);
 
         if let Some(sid) = session_id {
             if let Some(session) = self.get_session(sid) {
@@ -144,6 +164,8 @@ impl SessionManager {
                 }
             }
         }
+
+        self.record_capture_sent_stats(orig_bytes, optimized_bytes, capture.remote_path.is_some());
 
         if paste_to_terminal {
             if let Some(sid) = session_id {
@@ -177,6 +199,7 @@ impl SessionManager {
         for (base64_data, orig_name) in items {
             let (mut cap, bytes) =
                 self.save_single_image(base64_data, orig_name.as_deref(), session_id)?;
+            let opt_len = bytes.len() as u64;
             if let Some(server) = &remote_server {
                 let filename = std::path::Path::new(&cap.file_path)
                     .file_name()
@@ -186,6 +209,7 @@ impl SessionManager {
                     cap.remote_path = Some(remote_path);
                 }
             }
+            self.record_capture_sent_stats(opt_len, opt_len, cap.remote_path.is_some());
             captures.push(cap);
         }
 
@@ -236,9 +260,19 @@ impl SessionManager {
         Ok(deleted)
     }
 
+    #[cfg(test)]
     pub fn cleanup_captures(
         &self,
         older_than_days: Option<u64>,
+        max_total_mb: Option<u64>,
+    ) -> Result<(usize, u64), std::io::Error> {
+        let hours = older_than_days.map(|d| d.saturating_mul(24));
+        self.cleanup_captures_by_hours(hours, max_total_mb)
+    }
+
+    pub fn cleanup_captures_by_hours(
+        &self,
+        older_than_hours: Option<u64>,
         max_total_mb: Option<u64>,
     ) -> Result<(usize, u64), std::io::Error> {
         let mut deleted_count = 0;
@@ -271,11 +305,11 @@ impl SessionManager {
             }
         }
 
-        if let Some(days) = older_than_days {
-            if days > 0 {
+        if let Some(hours) = older_than_hours {
+            if hours > 0 {
                 // Saturating: the API takes an unvalidated u64, and a huge
                 // value would overflow (panicking in debug builds).
-                let cutoff_secs = days.saturating_mul(24).saturating_mul(3600);
+                let cutoff_secs = hours.saturating_mul(3600);
                 let mut remaining = Vec::new();
                 for item in file_entries {
                     let is_older = match now.duration_since(item.modified) {
@@ -317,6 +351,78 @@ impl SessionManager {
         }
 
         Ok((deleted_count, freed_bytes))
+    }
+
+    pub fn get_capture_stats(&self) -> super::types::CaptureStats {
+        self.capture_stats.read().clone()
+    }
+
+    fn save_capture_stats(&self) {
+        let stats = self.capture_stats.read().clone();
+        if let Err(err) = super::storage::write_json_encrypted(
+            &self.paths.capture_stats_file(),
+            &stats,
+            &self.vault,
+        ) {
+            tracing::warn!("Failed to save capture stats: {}", err);
+        }
+    }
+
+    pub fn record_capture_sent_stats(
+        &self,
+        original_bytes: u64,
+        optimized_bytes: u64,
+        was_remote: bool,
+    ) {
+        let saved = original_bytes.saturating_sub(optimized_bytes);
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        {
+            let mut stats = self.capture_stats.write();
+            stats.total_sent = stats.total_sent.saturating_add(1);
+            if was_remote {
+                stats.total_remote_sent = stats.total_remote_sent.saturating_add(1);
+            }
+            stats.total_original_bytes = stats.total_original_bytes.saturating_add(original_bytes);
+            stats.total_optimized_bytes =
+                stats.total_optimized_bytes.saturating_add(optimized_bytes);
+            stats.total_saved_bytes = stats.total_saved_bytes.saturating_add(saved);
+
+            if let Some(entry) = stats.daily.iter_mut().find(|d| d.date == today) {
+                entry.sent = entry.sent.saturating_add(1);
+                entry.saved_bytes = entry.saved_bytes.saturating_add(saved);
+            } else {
+                stats.daily.push(super::types::CaptureDailyStat {
+                    date: today,
+                    sent: 1,
+                    saved_bytes: saved,
+                });
+                if stats.daily.len() > 14 {
+                    let excess = stats.daily.len() - 14;
+                    stats.daily.drain(0..excess);
+                }
+            }
+        }
+        self.save_capture_stats();
+    }
+
+    pub fn record_local_cleanup_stats(&self, deleted_count: u64, freed_bytes: u64) {
+        {
+            let mut stats = self.capture_stats.write();
+            stats.local_cleaned_count = stats.local_cleaned_count.saturating_add(deleted_count);
+            stats.local_cleaned_bytes = stats.local_cleaned_bytes.saturating_add(freed_bytes);
+            stats.last_cleanup_ts = Some(chrono::Utc::now().timestamp());
+        }
+        self.save_capture_stats();
+    }
+
+    pub fn record_remote_cleanup_stats(&self, deleted_count: u64, freed_bytes: u64) {
+        {
+            let mut stats = self.capture_stats.write();
+            stats.remote_cleaned_count = stats.remote_cleaned_count.saturating_add(deleted_count);
+            stats.remote_cleaned_bytes = stats.remote_cleaned_bytes.saturating_add(freed_bytes);
+            stats.last_cleanup_ts = Some(chrono::Utc::now().timestamp());
+        }
+        self.save_capture_stats();
     }
 
     pub fn list_captures(&self) -> Vec<CaptureItemDto> {

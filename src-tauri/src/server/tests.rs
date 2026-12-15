@@ -124,6 +124,11 @@ async fn test_settings_api_roundtrip() {
         theme_id: Some("amethyst-purple".to_string()),
         theme_mode: Some("dark".to_string()),
         custom_accent: None,
+        capture_ttl_hours: None,
+        capture_auto_clean_remote: None,
+        daemon_mode_enabled: None,
+        restore_sessions_on_startup: None,
+        auto_check_updates: None,
     };
     let update_res = update_settings_handler(State(state.clone()), Json(payload))
         .await
@@ -810,7 +815,10 @@ async fn test_lan_toggle_works_dynamically_when_bound_to_loopback() {
         .store(false, std::sync::atomic::Ordering::Relaxed);
 
     let Json(lan) = get_lan_handler(State(state.clone())).await;
-    assert!(lan.lan_capable, "loopback bind must support dynamic LAN toggle");
+    assert!(
+        lan.lan_capable,
+        "loopback bind must support dynamic LAN toggle"
+    );
 
     match toggle_lan_handler(State(state.clone())).await {
         Ok(Json(enabled_state)) => {
@@ -862,7 +870,9 @@ fn test_browser_url_scheme_allowlist() {
     assert!(is_allowed_browser_url("HTTPS://EXAMPLE.COM"));
     assert!(!is_allowed_browser_url("file:///etc/passwd"));
     assert!(!is_allowed_browser_url("javascript:alert(1)"));
-    assert!(!is_allowed_browser_url("data:text/html,<script>alert(1)</script>"));
+    assert!(!is_allowed_browser_url(
+        "data:text/html,<script>alert(1)</script>"
+    ));
     assert!(!is_allowed_browser_url(""));
     assert!(!is_allowed_browser_url("https://example.com/\nnewline"));
 }

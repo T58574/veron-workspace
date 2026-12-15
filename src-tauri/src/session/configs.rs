@@ -4,7 +4,9 @@ use super::types::NamedConfig;
 impl SessionManager {
     pub(crate) fn save_configs(&self) {
         let configs = self.configs.read().clone();
-        if let Err(err) = super::storage::write_json(&self.paths.configs_file(), &configs) {
+        if let Err(err) =
+            super::storage::write_json_encrypted(&self.paths.configs_file(), &configs, &self.vault)
+        {
             tracing::warn!("The named configs were not saved: {}", err);
         }
     }

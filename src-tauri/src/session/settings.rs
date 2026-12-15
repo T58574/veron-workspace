@@ -4,7 +4,11 @@ use super::types::VeronSettings;
 impl SessionManager {
     pub(crate) fn save_settings(&self) {
         let settings = self.settings.read().clone();
-        if let Err(err) = super::storage::write_json(&self.paths.settings_file(), &settings) {
+        if let Err(err) = super::storage::write_json_encrypted(
+            &self.paths.settings_file(),
+            &settings,
+            &self.vault,
+        ) {
             tracing::warn!("The settings were not saved: {}", err);
         }
     }

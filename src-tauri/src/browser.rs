@@ -174,7 +174,7 @@ pub fn is_allowed_browser_url(raw: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowControlAction {
     Drag,
     Minimize,
@@ -182,7 +182,7 @@ pub enum WindowControlAction {
     Close,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum BrowserEvent {
     Show {
         url: String,
@@ -215,6 +215,15 @@ pub enum BrowserEvent {
     /// Quit application completely from system tray.
     #[allow(dead_code)]
     TrayQuit,
+    /// WebView2 browser/renderer process exited unexpectedly (e.g. external taskkill).
+    #[allow(dead_code)]
+    WebViewProcessFailed {
+        is_child: bool,
+        needs_recreate: bool,
+    },
+    /// Shutdown the desktop shell cleanly (used after triggering an update installer).
+    #[allow(dead_code)]
+    ShutdownGui,
 }
 
 #[cfg(test)]

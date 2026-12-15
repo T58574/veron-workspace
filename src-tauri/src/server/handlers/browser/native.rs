@@ -71,11 +71,11 @@ pub async fn show_native_browser_handler(
     State(state): State<AppState>,
     Json(payload): Json<ShowNativeBrowserPayload>,
 ) -> Result<Json<serde_json::Value>, VeronError> {
-    let Some(ref proxy) = state.browser_proxy else {
+    if !state.has_gui() {
         return Err(VeronError::bad_request(
             "Native browser is not available in headless/server-only mode",
         ));
-    };
+    }
 
     if !crate::browser::is_allowed_browser_url(&payload.url) {
         return Err(VeronError::bad_request(
@@ -86,7 +86,7 @@ pub async fn show_native_browser_handler(
     let proxy_port =
         resolve_proxy_port(&state, payload.server_id.as_deref(), payload.proxy_port).await?;
 
-    let _ = proxy.send_event(crate::browser::BrowserEvent::Show {
+    state.send_browser_event(crate::browser::BrowserEvent::Show {
         url: payload.url,
         bounds: payload.bounds,
         server_id: payload.server_id,
@@ -97,9 +97,7 @@ pub async fn show_native_browser_handler(
 }
 
 pub async fn hide_native_browser_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
-    if let Some(ref proxy) = state.browser_proxy {
-        let _ = proxy.send_event(crate::browser::BrowserEvent::Hide);
-    }
+    state.send_browser_event(crate::browser::BrowserEvent::Hide);
     Json(serde_json::json!({ "success": true }))
 }
 
@@ -107,11 +105,9 @@ pub async fn bounds_native_browser_handler(
     State(state): State<AppState>,
     Json(payload): Json<BoundsNativeBrowserPayload>,
 ) -> Json<serde_json::Value> {
-    if let Some(ref proxy) = state.browser_proxy {
-        let _ = proxy.send_event(crate::browser::BrowserEvent::SetBounds {
-            bounds: payload.bounds,
-        });
-    }
+    state.send_browser_event(crate::browser::BrowserEvent::SetBounds {
+        bounds: payload.bounds,
+    });
     Json(serde_json::json!({ "success": true }))
 }
 
@@ -119,11 +115,11 @@ pub async fn navigate_native_browser_handler(
     State(state): State<AppState>,
     Json(payload): Json<NavigateNativeBrowserPayload>,
 ) -> Result<Json<serde_json::Value>, VeronError> {
-    let Some(ref proxy) = state.browser_proxy else {
+    if !state.has_gui() {
         return Err(VeronError::bad_request(
             "Native browser is not available in headless/server-only mode",
         ));
-    };
+    }
 
     if !crate::browser::is_allowed_browser_url(&payload.url) {
         return Err(VeronError::bad_request(
@@ -134,7 +130,7 @@ pub async fn navigate_native_browser_handler(
     let proxy_port =
         resolve_proxy_port(&state, payload.server_id.as_deref(), payload.proxy_port).await?;
 
-    let _ = proxy.send_event(crate::browser::BrowserEvent::Navigate {
+    state.send_browser_event(crate::browser::BrowserEvent::Navigate {
         url: payload.url,
         server_id: payload.server_id,
         proxy_port,
@@ -147,12 +143,10 @@ pub async fn action_native_browser_handler(
     State(state): State<AppState>,
     Json(payload): Json<ActionNativeBrowserPayload>,
 ) -> Json<serde_json::Value> {
-    if let Some(ref proxy) = state.browser_proxy {
-        let _ = proxy.send_event(crate::browser::BrowserEvent::Action {
-            action: payload.action,
-            value: payload.value,
-        });
-    }
+    state.send_browser_event(crate::browser::BrowserEvent::Action {
+        action: payload.action,
+        value: payload.value,
+    });
     Json(serde_json::json!({ "success": true }))
 }
 

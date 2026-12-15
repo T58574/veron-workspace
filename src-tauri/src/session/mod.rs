@@ -7,6 +7,7 @@ pub mod output;
 pub mod paths;
 pub mod servers;
 pub mod settings;
+pub mod snapshot;
 pub mod storage;
 pub mod types;
 pub mod workspaces;
@@ -18,7 +19,8 @@ pub use manager::SessionManager;
 pub use output::OutputChunk;
 pub use servers::{ensure_veron_ssh_key, normalize_ssh_path};
 pub use types::{
-    ActiveState, NamedConfig, RemoteServer, Session, SessionInfo, VeronSettings, Workspace,
+    ActiveState, CaptureStats, NamedConfig, RemoteServer, Session, SessionInfo, VeronSettings,
+    Workspace,
 };
 
 /// Size of the per-session scrollback buffer.

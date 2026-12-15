@@ -69,6 +69,21 @@ impl SessionOutput {
         let _ = self.tx.send(chunk);
     }
 
+    /// Pre-populates the scrollback buffer (e.g. from a restored session snapshot)
+    /// before the new PTY begins streaming live output.
+    pub fn seed_history(&self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        let mut history = self.history.lock();
+        history.data.extend(data);
+        if history.data.len() > crate::session::MAX_HISTORY_BYTES {
+            let trim = history.data.len() - crate::session::MAX_HISTORY_BYTES;
+            history.data.drain(0..trim);
+        }
+        history.last_seq = history.last_seq.saturating_add(1);
+    }
+
     /// Returns the last recorded sequence number so restarted PTY instances
     /// continue monotonically instead of resetting to 0.
     pub fn last_seq(&self) -> u64 {
