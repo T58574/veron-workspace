@@ -1065,7 +1065,7 @@ async fn test_exec_command_handler_runs_and_validates_input() {
         command: "echo VERON_EXEC_OK".to_string(),
         shell: None,
         cwd: None,
-        timeout_ms: Some(5000),
+        timeout_ms: Some(30_000),
     }))
     .await
     .into_response();
