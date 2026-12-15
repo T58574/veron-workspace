@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/T58574/veron-agent-workspace.git"
+    "url": "https://github.com/T58574/veron-workspace.git"
   },
   "type": "module",
   "scripts": {

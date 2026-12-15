@@ -12,7 +12,7 @@ Unicode True
 !define APP_NAME "Veron"
 !define APP_EXE "veron.exe"
 !define PUBLISHER "Veron"
-!define WEBSITE "https://github.com/T58574/veron-agent-workspace"
+!define WEBSITE "https://github.com/T58574/veron-workspace"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 
 Name "${APP_NAME} ${VERSION}"

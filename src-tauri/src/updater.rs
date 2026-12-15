@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const DEFAULT_MANIFEST_URL: &str =
-    "https://github.com/T58574/veron-agent-workspace/releases/latest/download/latest.json";
+    "https://github.com/T58574/veron-workspace/releases/latest/download/latest.json";
 
 /// Optional build-time base64 Ed25519 public key for update manifest signature verification.
 const COMPILE_TIME_PUBKEY_B64: Option<&str> = option_env!("VERON_UPDATE_PUBKEY");
@@ -541,7 +541,7 @@ async fn fetch_github_release_fallback(client: &reqwest::Client) -> Result<Updat
     }
 
     let resp = client
-        .get("https://api.github.com/repos/T58574/veron-agent-workspace/releases/latest")
+        .get("https://api.github.com/repos/T58574/veron-workspace/releases/latest")
         .send()
         .await
         .map_err(|e| format!("GitHub API error: {e}"))?;

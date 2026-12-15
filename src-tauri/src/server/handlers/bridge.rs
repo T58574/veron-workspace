@@ -13,7 +13,7 @@ use std::io::Read;
 use std::path::{Path as StdPath, PathBuf};
 use std::time::Duration;
 
-const GITHUB_REPO: &str = "T58574/veron-agent-workspace";
+const GITHUB_REPO: &str = "T58574/veron-workspace";
 const BRIDGE_ARCHIVE_NAME: &str = "veron-bridge-x86_64-unknown-linux-gnu.tar.gz";
 const MAX_BRIDGE_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BRIDGE_BINARY_BYTES: usize = 50 * 1024 * 1024;
