@@ -66,6 +66,16 @@ export function useAppPreferences({
     showToast(interpolate(t.toasts.pathFormatSet, { format: format.toUpperCase() }));
   };
 
+  const handleUpdateSettings = async (patch: Partial<VeronSettings>) => {
+    try {
+      const updated = await updateSettings(patch);
+      setAppSettings(updated);
+      showToast(t.common.saved);
+    } catch {
+      showToast('Failed to update settings');
+    }
+  };
+
   return {
     appSettings,
     setAppSettings,
@@ -76,6 +86,7 @@ export function useAppPreferences({
     capturePathFormat,
     handleSaveDefaultCwd,
     handleSetCapturePathFormat,
+    handleUpdateSettings,
   };
 }
 

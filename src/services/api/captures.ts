@@ -1,4 +1,4 @@
-import { CapturesInfo, CleanupCapturesResult } from '../../types';
+import { CapturesInfo, CaptureStatsResponse, CleanupCapturesResult } from '../../types';
 import { API_BASE, apiJson, apiVoid, fetchWithTimeout, getAuthToken, getHeaders } from './client';
 
 export async function uploadScreenshot(
@@ -6,7 +6,8 @@ export async function uploadScreenshot(
   sessionId?: string,
   filename?: string,
   pasteToTerminal: boolean = true,
-  pathFormat?: string
+  pathFormat?: string,
+  originalSizeBytes?: number
 ): Promise<{ success: boolean; file_path: string; relative_path: string; remote_path?: string | null }> {
   return apiJson('/api/upload', {
     method: 'POST',
@@ -18,6 +19,7 @@ export async function uploadScreenshot(
       session_id: sessionId,
       paste_to_terminal: pasteToTerminal,
       path_format: pathFormat,
+      original_size_bytes: originalSizeBytes,
     },
   });
 }
@@ -83,5 +85,24 @@ export async function deleteCaptureFile(filename: string): Promise<void> {
   await apiVoid(`/api/captures/file/${encodeURIComponent(filename)}`, {
     method: 'DELETE',
     errorMessage: 'Failed to delete capture file',
+  });
+}
+
+export async function fetchCaptureStats(): Promise<CaptureStatsResponse> {
+  return apiJson('/api/captures/stats', { errorMessage: 'Failed to fetch capture statistics' });
+}
+
+export interface PruneTtlResponse {
+  local_deleted: number;
+  local_freed_bytes: number;
+  remote_deleted: number;
+  remote_freed_bytes: number;
+}
+
+export async function pruneCapturesTtl(): Promise<PruneTtlResponse> {
+  return apiJson('/api/captures/prune-ttl', {
+    method: 'POST',
+    timeoutMs: 60000,
+    errorMessage: 'Failed to run TTL capture cleanup',
   });
 }

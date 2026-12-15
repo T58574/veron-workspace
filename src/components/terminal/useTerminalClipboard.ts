@@ -61,7 +61,8 @@ export function useTerminalClipboard({
         session.id,
         undefined,
         true,
-        currentFormat
+        currentFormat,
+        opt.originalSize
       );
 
       const targetPath = res.remote_path || res.file_path;

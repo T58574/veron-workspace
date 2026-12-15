@@ -209,6 +209,7 @@ export function useWorkspaceSessions({
     handleSessionActiveProcessChange: sessionRegistry.sessionActiveProcessChanged,
     handleSaveDefaultCwd: preferences.handleSaveDefaultCwd,
     handleSetCapturePathFormat: preferences.handleSetCapturePathFormat,
+    handleUpdateSettings: preferences.handleUpdateSettings,
     handleReconnectSession,
   };
 }

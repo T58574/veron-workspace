@@ -13,6 +13,8 @@ export interface SessionInfo {
   status?: 'idle' | 'busy' | 'completed' | 'failed';
   /** The exit code of a session that has ended; null while it runs. */
   exit_code?: number | null;
+  /** Command running before session snapshot restore, offered for 1-click re-run. */
+  restored_command?: string | null;
 }
 
 export interface Workspace {
@@ -44,6 +46,10 @@ export interface SystemInfo {
   interfaces?: NetworkInterface[];
   active_workspace_id?: string;
   active_session_id?: string;
+  version?: string;
+  data_dir?: string;
+  install_mode?: 'installer' | 'portable';
+  daemon_mode?: boolean;
 }
 
 export interface CapturesInfo {
@@ -69,6 +75,66 @@ export interface VeronSettings {
   theme_id?: string | null;
   theme_mode?: 'dark' | 'light' | null;
   custom_accent?: string | null;
+  reverse_tunnel_enabled?: boolean;
+  capture_ttl_hours?: number;
+  capture_auto_clean_remote?: boolean;
+  daemon_mode_enabled?: boolean;
+  restore_sessions_on_startup?: boolean;
+  auto_check_updates?: boolean;
+}
+
+export interface CaptureDailyStat {
+  date: string;
+  sent: number;
+  saved_bytes: number;
+}
+
+export interface CaptureStatsResponse {
+  total_sent: number;
+  total_remote_sent: number;
+  total_original_bytes: number;
+  total_optimized_bytes: number;
+  total_saved_bytes: number;
+  local_cleaned_count: number;
+  local_cleaned_bytes: number;
+  remote_cleaned_count: number;
+  remote_cleaned_bytes: number;
+  last_cleanup_ts?: number | null;
+  daily: CaptureDailyStat[];
+  current_count: number;
+  current_size_bytes: number;
+  captures_dir: string;
+  capture_ttl_hours: number;
+  capture_auto_clean_remote: boolean;
+}
+
+export type UpdateStatusKind =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'ready'
+  | 'installing'
+  | 'error';
+
+export interface UpdateStateSnapshot {
+  status: UpdateStatusKind;
+  current_version: string;
+  latest_version?: string | null;
+  release_notes?: string | null;
+  pub_date?: string | null;
+  download_url?: string | null;
+  expected_sha256?: string | null;
+  signature?: string | null;
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  ready_path?: string | null;
+  install_mode: 'installer' | 'portable';
+  error?: string | null;
+  last_checked_ts?: number | null;
 }
 
 export interface RemoteServer {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, Maximize2, Minimize2, Plus, RefreshCw, X } from 'lucide-react';
+import { Download, Maximize2, Minimize2, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { SessionInfo } from '../../types';
 import { VeronStatusIndicator, IndicatorStatus } from '../VeronStatusIndicator';
 import { useI18n } from '../../i18n';
@@ -22,6 +22,9 @@ interface TerminalHeaderProps {
   isAntigravity?: boolean;
   isAwaitingInput: boolean;
   onReconnect?: () => void;
+  restoredCommand?: string | null;
+  onRunRestoredCommand?: (cmd: string) => void;
+  onDismissRestoredCommand?: () => void;
   isExporting: boolean;
   onExportSession: (e: React.MouseEvent) => void;
   onSplit: () => void;
@@ -48,6 +51,9 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
   isAntigravity,
   isAwaitingInput,
   onReconnect,
+  restoredCommand,
+  onRunRestoredCommand,
+  onDismissRestoredCommand,
   isExporting,
   onExportSession,
   onSplit,
@@ -154,6 +160,35 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
             <span className="w-1.5 h-1.5 rounded-full bg-accent shadow-[0_0_6px_var(--veron-accent-glow)]"></span>
             {t.terminal.needsInput}
           </span>
+        )}
+        {restoredCommand && session.is_alive && onRunRestoredCommand && (
+          <div className="flex items-center gap-0.5 rounded-md bg-accent/10 border border-accent/30 text-accent shrink-0 max-w-[200px]">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRunRestoredCommand(restoredCommand);
+              }}
+              title={`${t.terminal.rerunRestored}: ${restoredCommand}`}
+              className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-semibold hover:bg-accent/15 rounded-l-md truncate transition-colors"
+            >
+              <Play className="w-2.5 h-2.5 shrink-0" />
+              <span className="truncate">{restoredCommand}</span>
+            </button>
+            {onDismissRestoredCommand && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDismissRestoredCommand();
+                }}
+                title={t.terminal.dismissRestored}
+                className="p-0.5 pr-1 hover:text-veron-text transition-colors"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 

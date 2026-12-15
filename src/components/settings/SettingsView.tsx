@@ -7,7 +7,7 @@ import { CapturesSection } from './sections/CapturesSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
 import { BrowserSection } from './sections/BrowserSection';
 import { BridgeSection } from './sections/BridgeSection';
-import { CapturesInfo, CapturePathFormat } from '../../types';
+import { CapturesInfo, CapturePathFormat, SystemInfo, VeronSettings } from '../../types';
 import { VeronTheme, ThemeSettings, SavedCustomTheme } from '../../services/theme';
 import { PREFERENCE_KEYS, readString, writeString } from '../../services/preferences';
 import { VeronLogo } from '../VeronLogo';
@@ -37,6 +37,9 @@ export interface SettingsViewProps {
   onSetCapturePathFormat?: (format: CapturePathFormat) => void;
   defaultCwd?: string;
   onSaveDefaultCwd?: (newCwd: string) => Promise<void>;
+  systemInfo?: SystemInfo | null;
+  appSettings?: VeronSettings;
+  onUpdateSettings?: (patch: Partial<VeronSettings>) => Promise<void>;
   onToast?: (message: string) => void;
   initialTab?: SettingsTabId | null;
   initialBridgeServerId?: string | null;
@@ -90,6 +93,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSetCapturePathFormat,
   defaultCwd,
   onSaveDefaultCwd,
+  systemInfo,
+  appSettings,
+  onUpdateSettings,
   onToast,
   initialTab,
   initialBridgeServerId,
@@ -192,6 +198,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onSaveDefaultCwd={onSaveDefaultCwd}
                   capturePathFormat={capturePathFormat}
                   onSetCapturePathFormat={onSetCapturePathFormat}
+                  systemInfo={systemInfo}
+                  appSettings={appSettings}
+                  onUpdateSettings={onUpdateSettings}
+                  onToast={onToast}
                 />
               </div>
             )}
@@ -224,11 +234,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <SectionHeader title={t.settings.nav.captures} subtitle={t.settings.captures.statsDesc} />
                 <CapturesSection
                   capturesInfo={capturesInfo}
+                  appSettings={appSettings}
+                  onUpdateSettings={onUpdateSettings}
                   onClearCaptures={onClearCaptures}
                   onCleanupCaptures={onCleanupCaptures}
                   onOpenCapturesFolder={onOpenCapturesFolder}
                   onOpenGallery={onOpenGallery}
                   onClearVpsCaptures={onClearVpsCaptures}
+                  onToast={onToast}
                 />
               </div>
             )}

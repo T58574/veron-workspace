@@ -120,7 +120,13 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
   const sanitizeForTerminal = (raw: string): string =>
     // Strip ASCII/C1 control chars (including \r, \n, ESC) so an untrusted
     // webpage title or URL can never inject terminal commands or escape codes.
-    raw.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\s+/g, ' ').trim();
+    Array.from(raw, (ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? ' ' : ch;
+    })
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim();
 
   const shellSingleQuote = (raw: string): string => `'${raw.replace(/'/g, "'\\''")}'`;
 

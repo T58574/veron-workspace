@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { CapturePathFormat, SessionInfo } from '../types';
-import { exportSessionLog } from '../services/api';
+import { dismissRestoredCommand, exportSessionLog, sendSessionInput } from '../services/api';
 import { VeronTheme } from '../services/theme';
 import { TerminalSearchBar } from './TerminalSearchBar';
 import { useI18n } from '../i18n';
@@ -208,6 +208,30 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     }
   }, [isActive, termRef]);
 
+  const [restoredDismissed, setRestoredDismissed] = useState(false);
+  const currentSessionId = session?.id;
+
+  const handleRunRestoredCommand = useCallback(
+    async (cmd: string) => {
+      if (!currentSessionId) return;
+      setRestoredDismissed(true);
+      try {
+        await sendSessionInput(currentSessionId, `${cmd}\r`);
+        await dismissRestoredCommand(currentSessionId);
+      } catch {
+        onToast('Failed to send restored command');
+      }
+    },
+    [currentSessionId, onToast]
+  );
+
+  const handleDismissRestoredCommand = useCallback(async () => {
+    setRestoredDismissed(true);
+    if (currentSessionId) {
+      await dismissRestoredCommand(currentSessionId);
+    }
+  }, [currentSessionId]);
+
   const handleExportSession = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!session?.id) return;
@@ -279,6 +303,9 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         isAntigravity={isAntigravity}
         isAwaitingInput={isAwaitingInput}
         onReconnect={onReconnect}
+        restoredCommand={restoredDismissed ? null : session.restored_command}
+        onRunRestoredCommand={handleRunRestoredCommand}
+        onDismissRestoredCommand={handleDismissRestoredCommand}
         isExporting={isExporting}
         onExportSession={handleExportSession}
         onSplit={onSplit}

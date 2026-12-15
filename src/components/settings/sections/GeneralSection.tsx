@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Check, Save } from 'lucide-react';
+import { Check, Save, RefreshCw, FolderOpen, Power, ShieldCheck } from 'lucide-react';
 import { SettingRow } from '../ui/SettingRow';
-import { CapturePathFormat } from '../../../types';
+import { SettingToggle } from '../ui/SettingToggle';
+import { CapturePathFormat, SystemInfo, VeronSettings } from '../../../types';
+import { checkForUpdates, openLogsFolder, requestShutdown } from '../../../services/api';
 import { useI18n } from '../../../i18n';
 
 interface GeneralSectionProps {
@@ -9,6 +11,10 @@ interface GeneralSectionProps {
   onSaveDefaultCwd?: (newCwd: string) => Promise<void>;
   capturePathFormat: CapturePathFormat;
   onSetCapturePathFormat?: (format: CapturePathFormat) => void;
+  systemInfo?: SystemInfo | null;
+  appSettings?: VeronSettings;
+  onUpdateSettings?: (patch: Partial<VeronSettings>) => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
 export const GeneralSection: React.FC<GeneralSectionProps> = ({
@@ -16,12 +22,19 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
   onSaveDefaultCwd,
   capturePathFormat,
   onSetCapturePathFormat,
+  systemInfo,
+  appSettings,
+  onUpdateSettings,
+  onToast,
 }) => {
   const { t, language, setLanguage } = useI18n();
   const [cwdDraft, setCwdDraft] = useState<string | null>(null);
   const cwdInput = cwdDraft ?? defaultCwd;
   const [isSavingCwd, setIsSavingCwd] = useState(false);
   const [cwdSaved, setCwdSaved] = useState(false);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateCheckMsg, setUpdateCheckMsg] = useState<string | null>(null);
+  const [confirmingQuit, setConfirmingQuit] = useState(false);
 
   const handleSaveCwd = async () => {
     const val = cwdInput.trim();
@@ -37,15 +50,62 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
     }
   };
 
+  const handleCheckUpdates = async () => {
+    setIsCheckingUpdate(true);
+    setUpdateCheckMsg(null);
+    try {
+      const snap = await checkForUpdates();
+      if (snap.status === 'available' && snap.latest_version) {
+        setUpdateCheckMsg(`v${snap.latest_version}`);
+        onToast?.(
+          language === 'ru'
+            ? `Найдено обновление v${snap.latest_version}`
+            : `Update available: v${snap.latest_version}`
+        );
+      } else if (snap.status === 'up_to_date') {
+        setUpdateCheckMsg(t.settings.general.upToDate);
+        onToast?.(t.settings.general.upToDate);
+      } else if (snap.error) {
+        setUpdateCheckMsg(snap.error);
+        onToast?.(snap.error);
+      }
+    } catch {
+      onToast?.(language === 'ru' ? 'Не удалось проверить обновления' : 'Update check failed');
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  };
+
+  const handleOpenLogs = async () => {
+    try {
+      await openLogsFolder();
+    } catch {
+      onToast?.(language === 'ru' ? 'Не удалось открыть папку логов' : 'Failed to open logs folder');
+    }
+  };
+
+  const handleQuitApp = async () => {
+    if (!confirmingQuit) {
+      setConfirmingQuit(true);
+      setTimeout(() => setConfirmingQuit(false), 4000);
+      return;
+    }
+    setConfirmingQuit(false);
+    try {
+      await requestShutdown(true);
+    } catch {
+      onToast?.('Failed to shut down');
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6 animate-fade-in">
-      {/* 1. Рабочая среда и локализация */}
+      {/* 1. Workspace & Localization */}
       <div>
         <div className="text-xs font-semibold uppercase tracking-wider text-veron-muted mb-2 px-1">
           {language === 'ru' ? 'Рабочая среда и локализация' : 'Workspace & Localization'}
         </div>
         <div className="rounded-2xl bg-veron-card border border-veron-border px-4 sm:px-5 divide-y divide-veron-borderSubtle shadow-sm">
-          {/* Язык интерфейса */}
           <SettingRow
             label={t.settings.general.languageTitle}
             description={t.settings.general.languageDesc}
@@ -78,7 +138,6 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
             </div>
           </SettingRow>
 
-          {/* Рабочая папка по умолчанию */}
           <SettingRow
             label={t.settings.general.defaultCwdTitle}
             description={t.settings.general.defaultCwdDesc}
@@ -114,7 +173,107 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
         </div>
       </div>
 
-      {/* 2. Снимки экрана и буфер */}
+      {/* 2. App, Updates & Session Recovery */}
+      <div>
+        <div className="text-xs font-semibold uppercase tracking-wider text-veron-muted mb-2 px-1">
+          {t.settings.general.updatesSectionTitle}
+        </div>
+        <div className="rounded-2xl bg-veron-card border border-veron-border px-4 sm:px-5 divide-y divide-veron-borderSubtle shadow-sm">
+          <SettingRow
+            label={t.settings.general.versionLabel}
+            description={
+              systemInfo?.data_dir
+                ? `${t.settings.general.dataDirLabel}: ${systemInfo.data_dir}`
+                : t.settings.general.versionDesc
+            }
+          >
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-veron-elevated border border-veron-border text-xs font-mono text-veron-text">
+                <ShieldCheck className="w-3.5 h-3.5 text-accent" />
+                <span>v{systemInfo?.version || '0.1.11'}</span>
+              </span>
+              <button
+                type="button"
+                disabled={isCheckingUpdate}
+                onClick={handleCheckUpdates}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold transition-all disabled:opacity-50 press-scale"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                <span>
+                  {isCheckingUpdate
+                    ? t.settings.general.checkingUpdates
+                    : updateCheckMsg || t.settings.general.checkUpdatesBtn}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenLogs}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-veron-elevated border border-veron-border hover:border-veron-borderHover text-veron-text text-xs font-medium transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-veron-muted" />
+                <span>{t.settings.general.openLogsBtn}</span>
+              </button>
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            label={t.settings.general.daemonModeTitle}
+            description={t.settings.general.daemonModeDesc}
+          >
+            <SettingToggle
+              checked={appSettings?.daemon_mode_enabled ?? true}
+              onChange={(checked) => onUpdateSettings?.({ daemon_mode_enabled: checked })}
+              label={t.settings.general.daemonModeTitle}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t.settings.general.sessionRestoreTitle}
+            description={t.settings.general.sessionRestoreDesc}
+          >
+            <SettingToggle
+              checked={appSettings?.restore_sessions_on_startup ?? true}
+              onChange={(checked) => onUpdateSettings?.({ restore_sessions_on_startup: checked })}
+              label={t.settings.general.sessionRestoreTitle}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t.settings.general.autoCheckUpdatesTitle}
+            description={t.settings.general.autoCheckUpdatesDesc}
+          >
+            <SettingToggle
+              checked={appSettings?.auto_check_updates ?? true}
+              onChange={(checked) => onUpdateSettings?.({ auto_check_updates: checked })}
+              label={t.settings.general.autoCheckUpdatesTitle}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t.settings.general.quitAppTitle}
+            description={t.settings.general.quitAppDesc}
+          >
+            <button
+              type="button"
+              onClick={handleQuitApp}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all press-scale ${
+                confirmingQuit
+                  ? 'bg-red-500 text-veron-text animate-pulse'
+                  : 'bg-veron-dangerSoft border border-veron-danger/25 text-veron-danger hover:bg-veron-danger/20'
+              }`}
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>
+                {confirmingQuit
+                  ? t.settings.general.quitAppConfirm
+                  : t.settings.general.quitAppBtn}
+              </span>
+            </button>
+          </SettingRow>
+        </div>
+      </div>
+
+      {/* 3. Captures & Clipboard */}
       <div>
         <div className="text-xs font-semibold uppercase tracking-wider text-veron-muted mb-2 px-1">
           {language === 'ru' ? 'Снимки экрана и буфер' : 'Captures & Clipboard'}

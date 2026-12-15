@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback } from 'react';
 import { AppView } from './AppRail';
 import type { SettingsTabId } from './settings/SettingsNav';
-import { CapturesInfo, CapturePathFormat, SystemInfo, Workspace } from '../types';
+import { CapturesInfo, CapturePathFormat, SystemInfo, VeronSettings, Workspace } from '../types';
 import { SavedCustomTheme, ThemeSettings, VeronTheme } from '../services/theme';
 import {
   clearCaptures,
@@ -49,6 +49,8 @@ export interface AppOverlayViewsProps {
   setIsRemoteModalOpen: (open: boolean) => void;
   defaultCwd: string;
   onSaveDefaultCwd: (cwd: string) => Promise<void>;
+  appSettings?: VeronSettings;
+  onUpdateSettings?: (patch: Partial<VeronSettings>) => Promise<void>;
   onToast: (msg: string) => void;
   isFileTransferModalOpen: boolean;
   setIsFileTransferModalOpen: (open: boolean) => void;
@@ -80,6 +82,8 @@ export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
   setIsRemoteModalOpen,
   defaultCwd,
   onSaveDefaultCwd,
+  appSettings,
+  onUpdateSettings,
   onToast,
   isFileTransferModalOpen,
   setIsFileTransferModalOpen,
@@ -183,6 +187,9 @@ export const AppOverlayViews: React.FC<AppOverlayViewsProps> = ({
           onSetCapturePathFormat={onSetCapturePathFormat}
           defaultCwd={defaultCwd}
           onSaveDefaultCwd={onSaveDefaultCwd}
+          systemInfo={systemInfo}
+          appSettings={appSettings}
+          onUpdateSettings={onUpdateSettings}
           onToast={onToast}
           initialTab={settingsInitialTab}
           initialBridgeServerId={settingsBridgeServerId}

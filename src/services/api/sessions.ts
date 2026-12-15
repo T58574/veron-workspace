@@ -94,3 +94,10 @@ export async function sendSessionInput(sessionId: string, data: string): Promise
   });
   if (!res.ok) throw new Error('Failed to send terminal input');
 }
+
+export async function dismissRestoredCommand(sessionId: string): Promise<void> {
+  await fetchWithTimeout(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/dismiss-restored`, {
+    method: 'POST',
+    headers: getHeaders(),
+  }).catch(() => {});
+}

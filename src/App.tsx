@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { SessionInfo } from './types';
 import { updateActiveState } from './services/api';
 import { TopBar } from './components/TopBar';
+import { UpdateBanner } from './components/UpdateBanner';
 import { TerminalPane } from './components/TerminalPane';
 import { BrowserSidePanel } from './components/BrowserSidePanel';
 import { DragGhostOverlay } from './components/DragGhostOverlay';
@@ -93,6 +94,7 @@ export const App: React.FC = () => {
     resetRatio,
     appSettings,
     handleSaveDefaultCwd,
+    handleUpdateSettings,
     reconnectSignals,
     capturePathFormat,
     handleSetCapturePathFormat,
@@ -310,6 +312,8 @@ export const App: React.FC = () => {
           slots={currentSlots}
         />
 
+        <UpdateBanner onToast={showToast} />
+
         {/* Workspace Layout Container (Terminals on the left, Resizable Browser side panel on the right) */}
         <main className="flex-1 p-2 min-h-0 min-w-0 overflow-hidden flex flex-row gap-2">
           {/* Active Workspace Terminal Grid */}
@@ -380,6 +384,8 @@ export const App: React.FC = () => {
         setIsRemoteModalOpen={setIsRemoteModalOpen}
         defaultCwd={appSettings.default_cwd || ''}
         onSaveDefaultCwd={handleSaveDefaultCwd}
+        appSettings={appSettings}
+        onUpdateSettings={handleUpdateSettings}
         onToast={showToast}
         isFileTransferModalOpen={isFileTransferModalOpen}
         setIsFileTransferModalOpen={setIsFileTransferModalOpen}

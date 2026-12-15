@@ -94,6 +94,8 @@ export interface Translations {
     reconnecting: string;
     reconnectFailed: string;
     reconnectNow: string;
+    rerunRestored: string;
+    dismissRestored: string;
   };
   transfer: {
     modalTitle: string;
@@ -151,6 +153,24 @@ export interface Translations {
       formatAbsolute: string;
       formatRelative: string;
       formatMarkdown: string;
+      updatesSectionTitle: string;
+      versionLabel: string;
+      versionDesc: string;
+      dataDirLabel: string;
+      checkUpdatesBtn: string;
+      checkingUpdates: string;
+      upToDate: string;
+      openLogsBtn: string;
+      daemonModeTitle: string;
+      daemonModeDesc: string;
+      sessionRestoreTitle: string;
+      sessionRestoreDesc: string;
+      autoCheckUpdatesTitle: string;
+      autoCheckUpdatesDesc: string;
+      quitAppTitle: string;
+      quitAppDesc: string;
+      quitAppBtn: string;
+      quitAppConfirm: string;
     };
     appearance: {
       modeDesc: string;
@@ -223,6 +243,24 @@ export interface Translations {
       openGalleryBtn: string;
       clearVps: string;
       clearVpsConfirm: string;
+      sentTotal: string;
+      sentOnVps: string;
+      weightSaved: string;
+      compressionSavingsTitle: string;
+      compressionSavingsDesc: string;
+      originalWeight: string;
+      optimizedWeight: string;
+      autoCleaned: string;
+      autoCleanedSub: string;
+      activity7Days: string;
+      activityEmpty: string;
+      ttlTitle: string;
+      ttlDesc: string;
+      ttlOff: string;
+      ttlRemoteToggle: string;
+      ttlRemoteDesc: string;
+      runTtlNow: string;
+      runningTtl: string;
     };
     shortcuts: {
       title: string;
@@ -620,5 +658,18 @@ export interface Translations {
     entrySaveError: string;
     entryDeletedToast: string;
     entryDeleteError: string;
+  };
+  updater: {
+    availableTitle: string;
+    downloadBtn: string;
+    downloading: string;
+    verifying: string;
+    readyTitle: string;
+    updateRestartBtn: string;
+    restarting: string;
+    sessionsSafeHint: string;
+    retryBtn: string;
+    notesToggle: string;
+    dismiss: string;
   };
 }

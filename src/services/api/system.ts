@@ -218,3 +218,18 @@ export async function toggleReverseTunnelState(): Promise<ReverseTunnelStateResp
     errorMessage: 'Failed to toggle reverse SSH tunnel',
   });
 }
+
+export async function openLogsFolder(): Promise<void> {
+  await apiJson('/api/system/logs/open', {
+    method: 'POST',
+    errorMessage: 'Failed to open logs folder',
+  });
+}
+
+export async function requestShutdown(saveSnapshot = true): Promise<void> {
+  await apiJson('/api/system/shutdown', {
+    method: 'POST',
+    body: { save_snapshot: saveSnapshot },
+    errorMessage: 'Failed to request shutdown',
+  });
+}
