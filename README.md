@@ -31,7 +31,7 @@ Running several CLI coding agents, local dev servers, and remote SSH sessions us
 - Isolate parallel coding agents on separate branches with built-in **`git worktree`** workspaces.
 - Inspect local apps or remote services inside an **embedded WebView browser** with per-server profiles and SOCKS5/SSH routing.
 - Manage remote Linux servers over **SSH/SFTP** with dual-pane file transfer, pinned config editing, and reverse SSH tunnels.
-- Control your desktop sessions from your phone over **LAN (QR code)** or remotely via **[veron-bridge](veron-bridge/README.md)** on a Linux VPS.
+- Control your desktop sessions from your phone over **LAN (QR code)** or remotely via **[veron-bridge](https://github.com/T58574/veron-bridge)** on a Linux VPS.
 
 No cloud account, no telemetry, no external backend required.
 
@@ -42,7 +42,7 @@ No cloud account, no telemetry, no external backend required.
 | Component | Windows 10 / 11 | Linux | macOS |
 | :--- | :--- | :--- | :--- |
 | **Veron Desktop App** (`src-tauri/`) | **Supported** (primary target, daily-driven) | Experimental (untested) | Untested |
-| **veron-bridge Daemon** (`veron-bridge/`) | Not targeted | **Supported** (systemd VPS daemon) | Untested |
+| **veron-bridge Daemon** ([separate repo](https://github.com/T58574/veron-bridge)) | Not targeted | **Supported** (systemd VPS daemon) | Untested |
 
 > The desktop app uses Windows ConPTY, WebView2, and Windows system tray integration (`tray-icon`). Unix PTY code paths exist in the backend, but Linux and macOS desktop builds are not actively tested yet.
 
@@ -74,7 +74,7 @@ No cloud account, no telemetry, no external backend required.
 - **Capture infographic & short-TTL auto-cleanup**: paste screenshots (`Ctrl+V`) or drag files into `<data_dir>/captures/` with automatic path insertion, WebP compression savings stats, 7-day activity chart, and automatic TTL cleanup (`24h` default, selectable `1h`–`7d`) both locally and on configured remote SSH servers.
 - **Seamless in-app auto-updater**: checks GitHub Releases `latest.json`, downloads updates with live progress, verifies SHA-256 (and optional Ed25519 signature), and updates with one-click restart.
 - **Live port inspector**: view active listening ports mapped to their terminal process trees.
-- **[veron-bridge](veron-bridge/README.md)** (optional companion in this repo): standalone Rust Telegram Bot API daemon for a Linux VPS that connects back to Veron over the reverse tunnel for remote screenshots, clipboard access, PowerShell execution, notes, reminders, voice transcription, and AI agent threads.
+- **[veron-bridge](https://github.com/T58574/veron-bridge)** (optional Linux companion repo): standalone Rust Telegram Bot API daemon for a Linux VPS that connects back to Veron over the reverse tunnel for remote screenshots, clipboard access, PowerShell execution, notes, reminders, voice transcription, and AI agent threads.
 
 ### Interface
 - Monochrome dark UI with customizable accent presets and bilingual interface (**English** and **Russian**).
@@ -190,7 +190,7 @@ Because Veron exposes local PTY execution and filesystem operations to its UI an
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, verification checklist, and PR guidelines |
 | [CHANGELOG.md](CHANGELOG.md) | Release history and upcoming changes |
 | [GLOSSARY.md](GLOSSARY.md) | Domain concepts, module seams, and invariants |
-| [veron-bridge/README.md](veron-bridge/README.md) | Companion Linux VPS Telegram bot daemon & CLI |
+| [T58574/veron-bridge](https://github.com/T58574/veron-bridge) | Companion Linux VPS Telegram bot daemon & CLI (separate repository) |
 | [docs/branding/BRAND_GUIDELINES.md](docs/branding/BRAND_GUIDELINES.md) | Brand assets and logo guidelines |
 
 ---

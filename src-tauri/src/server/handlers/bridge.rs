@@ -13,7 +13,8 @@ use std::io::Read;
 use std::path::{Path as StdPath, PathBuf};
 use std::time::Duration;
 
-const GITHUB_REPO: &str = "T58574/veron-workspace";
+const BRIDGE_GITHUB_REPO: &str = "T58574/veron-bridge";
+const WORKSPACE_GITHUB_REPO: &str = "T58574/veron-workspace";
 const BRIDGE_ARCHIVE_NAME: &str = "veron-bridge-x86_64-unknown-linux-gnu.tar.gz";
 const MAX_BRIDGE_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BRIDGE_BINARY_BYTES: usize = 50 * 1024 * 1024;
@@ -184,21 +185,18 @@ fn resolve_local_bridge_bundle(paths: &VeronPaths) -> Option<LocalBridgeBundle> 
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push((cwd.join("veron-bridge-linux-x86_64"), "local"));
         candidates.push((
-            cwd.join("veron-bridge/target/x86_64-unknown-linux-musl/release/veron-bridge"),
+            cwd.join("../veron-bridge/target/x86_64-unknown-linux-musl/release/veron-bridge"),
             "local",
         ));
         candidates.push((
-            cwd.join("veron-bridge/target/x86_64-unknown-linux-gnu/release/veron-bridge"),
-            "local",
-        ));
-        candidates.push((
-            cwd.join("veron-bridge/target/release/veron-bridge"),
+            cwd.join("../veron-bridge/target/x86_64-unknown-linux-gnu/release/veron-bridge"),
             "local",
         ));
         candidates.push((
             cwd.join("../veron-bridge/target/release/veron-bridge"),
             "local",
         ));
+        candidates.push((cwd.join("dist-bridge/veron-bridge"), "local"));
         candidates.push((cwd.join("dist/veron-bridge"), "local"));
     }
 
@@ -381,25 +379,33 @@ async fn download_and_cache_bridge_bundle(
         .build()
         .map_err(|e| VeronError::internal(format!("Failed to initialize HTTP client: {}", e)))?;
 
-    let tagged_base = format!(
-        "https://github.com/{}/releases/download/{}",
-        GITHUB_REPO, tag
-    );
-    let latest_base = format!(
-        "https://github.com/{}/releases/latest/download",
-        GITHUB_REPO
-    );
+    let candidate_bases = [
+        format!(
+            "https://github.com/{}/releases/latest/download",
+            BRIDGE_GITHUB_REPO
+        ),
+        format!(
+            "https://github.com/{}/releases/download/{}",
+            WORKSPACE_GITHUB_REPO, tag
+        ),
+        format!(
+            "https://github.com/{}/releases/latest/download",
+            WORKSPACE_GITHUB_REPO
+        ),
+    ];
 
-    let (archive_bytes, sums_text) = match download_release_pair(&client, &tagged_base).await? {
-        Some(pair) => pair,
-        None => download_release_pair(&client, &latest_base)
-            .await?
-            .ok_or_else(|| {
-                VeronError::bad_gateway(
-                    "Linux veron-bridge release archive was not found on GitHub Releases.",
-                )
-            })?,
-    };
+    let mut downloaded = None;
+    for base_url in &candidate_bases {
+        if let Some(pair) = download_release_pair(&client, base_url).await? {
+            downloaded = Some(pair);
+            break;
+        }
+    }
+    let (archive_bytes, sums_text) = downloaded.ok_or_else(|| {
+        VeronError::bad_gateway(
+            "Linux veron-bridge release archive was not found on GitHub Releases.",
+        )
+    })?;
 
     let expected_hash =
         parse_sha256sums_entry(&sums_text, BRIDGE_ARCHIVE_NAME).ok_or_else(|| {

@@ -1,6 +1,6 @@
 # AGENTS.md — AI Agent Onboarding Guide for Veron
 
-This repository contains **Veron** (Windows-first native Rust terminal multiplexer & AI workspace) and **`veron-bridge`** (optional companion Linux VPS Telegram & reverse-tunnel CLI/daemon).
+This repository contains **Veron** (Windows-first native Rust terminal multiplexer & AI workspace). Its optional Linux VPS Telegram & reverse-tunnel companion lives in a separate repository: **[T58574/veron-bridge](https://github.com/T58574/veron-bridge)**.
 
 Use this guide when you are an AI coding agent asked to install Veron for a user, interact with a running Veron instance, or contribute features and fixes to the repository.
 
@@ -35,7 +35,7 @@ cargo build --release --manifest-path src-tauri/Cargo.toml
 The single-file binary is produced at `src-tauri\target\release\veron.exe` (frontend assets from `dist/` are embedded via `rust-embed`).
 
 ### Linux Companion (`veron-bridge`)
-See [veron-bridge/README.md](veron-bridge/README.md) for installing the optional Linux VPS daemon/CLI (`cargo build --release --manifest-path veron-bridge/Cargo.toml`).
+The optional Linux VPS daemon and CLI (`veron-bridge` / `veron-mind`) is maintained in **[T58574/veron-bridge](https://github.com/T58574/veron-bridge)**.
 
 ---
 
@@ -71,7 +71,6 @@ Veron exposes a loopback-only HTTP + WebSocket API on `http://127.0.0.1:4567` (c
 | `src-tauri/src/session/` | `VeronPaths` + legacy migration, encrypted storage, `SessionManager`, OSC 7/9;9 CWD tracking, capture stats & TTL retention, encrypted session snapshots |
 | `src-tauri/src/server/` | Axum router, constant-time bearer auth, `lan_guard`, REST handlers, WebSocket terminal stream, detached GUI bridge |
 | `packaging/windows/veron.nsi` | NSIS per-user installer (`/S /RESTART` support for auto-updater) |
-| `veron-bridge/` | Standalone Rust Telegram + reverse-tunnel daemon & CLI |
 
 Read [GLOSSARY.md](GLOSSARY.md) before renaming concepts or introducing new state files.
 
@@ -104,11 +103,6 @@ npm run verify
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
-
-# Bridge Rust (Linux)
-cargo fmt --manifest-path veron-bridge/Cargo.toml --check
-cargo clippy --manifest-path veron-bridge/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path veron-bridge/Cargo.toml
 ```
 
 ### Commit & Privacy Hygiene

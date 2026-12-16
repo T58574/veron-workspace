@@ -1108,7 +1108,7 @@ export const ru: Translations = {
     bridgeInstalled: 'Установлен',
     bridgeNotInstalled: 'Не установлен',
     bridgeServiceLabel: 'systemd-сервис',
-    bridgeBinaryMissing: 'Собранный Linux-бинарник veron-bridge не найден локально. Собери его через cargo build --release в папке veron-bridge/.',
+    bridgeBinaryMissing: 'Собранный Linux-бинарник veron-bridge не найден локально. Собери его через cargo build --release в репозитории veron-bridge.',
     bridgeTokenLabel: 'Telegram Bot Token (опционально)',
     bridgeAllowedIdsLabel: 'Разрешённые Telegram User ID (через запятую)',
     bridgeOwnerChatLabel: 'Owner Chat ID (опционально)',

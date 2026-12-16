@@ -11,6 +11,10 @@ on:
         description: "Create or update a GitHub Release with the built artifacts"
         type: boolean
         default: true
+      bridge_ref:
+        description: "Git ref (branch or tag) of T58574/veron-bridge to bundle"
+        required: false
+        default: "main"
   push:
     tags:
       - "v*"
@@ -108,17 +112,18 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          repository: T58574/veron-bridge
+          ref: ${{ inputs.bridge_ref || 'main' }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: veron-bridge
       - name: Build veron-bridge & veron-mind
-        run: cargo build --manifest-path veron-bridge/Cargo.toml --release
+        run: cargo build --release
       - name: Package Linux bridge archive
         run: |
           mkdir -p dist-bridge
-          cp veron-bridge/target/release/veron-bridge dist-bridge/
-          cp veron-bridge/target/release/veron-mind dist-bridge/
+          cp target/release/veron-bridge dist-bridge/
+          cp target/release/veron-mind dist-bridge/
           tar -C dist-bridge -czf veron-bridge-x86_64-unknown-linux-gnu.tar.gz veron-bridge veron-mind
       - uses: actions/upload-artifact@v7
         with:

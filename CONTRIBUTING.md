@@ -7,7 +7,6 @@ Thank you for contributing to Veron. Both human contributors and AI coding agent
 | Component | Requirement |
 | :--- | :--- |
 | **OS (Desktop App)** | Windows 10 / 11 with WebView2 Runtime |
-| **OS (`veron-bridge`)** | Linux (tested on Debian 12+ / Ubuntu 22.04+) |
 | **Node.js** | `^20.19.0` or `>=22.12.0` |
 | **Rust** | Stable toolchain with `rustfmt` and `clippy` |
 | **NSIS (optional)** | Required only for building the Windows installer (`packaging/windows/veron.nsi`) |
@@ -44,12 +43,9 @@ npm run verify
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
-
-# Companion Linux bridge (if modified)
-cargo fmt --manifest-path veron-bridge/Cargo.toml --check
-cargo clippy --manifest-path veron-bridge/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path veron-bridge/Cargo.toml
 ```
+
+> Looking for the Linux VPS Telegram companion (`veron-bridge` / `veron-mind`)? Contribute directly at [T58574/veron-bridge](https://github.com/T58574/veron-bridge).
 
 ## Coding Standards
 

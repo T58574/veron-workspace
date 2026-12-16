@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Extracted the companion Linux VPS Telegram daemon (`veron-bridge` and `veron-mind`) into its own standalone repository ([T58574/veron-bridge](https://github.com/T58574/veron-bridge)), updating desktop downloads, release packaging, CI, and documentation accordingly.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

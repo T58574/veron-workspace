@@ -10,7 +10,7 @@ dist-ssr/
 
 # Rust & Cargo
 src-tauri/target/
-veron-bridge/target/
+dist-bridge/
 veron-bridge-linux-x86_64
 target/
 **/*.rs.bk
