@@ -11,7 +11,7 @@ name = "veron"
 path = "src/main.rs"
 
 [dependencies]
-tokio = { version = "1.54", features = ["full"] }
+tokio = { version = "1.54", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 portable-pty = "0.9"
 axum = { version = "0.8", features = ["ws", "multipart"] }
 tower-http = { version = "0.7", features = ["cors", "fs"] }
@@ -67,8 +67,21 @@ tower = { version = "0.5", features = ["util"] }
 # would only add noise without changing the behaviour.
 result_large_err = "allow"
 
+# Compile dependencies with optimizations in dev mode so `cargo run` / `cargo test`
+# stays snappy at runtime while our own crate recompiles quickly at opt-level 0.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Fast local release profile: parallel codegen and no LTO cut incremental rebuilds
+# dramatically while still producing an optimized, stripped binary.
 [profile.release]
-lto = true
+lto = false
+strip = true
+
+# Distribution profile used by GitHub Release CI for smaller, tighter installers.
+[profile.dist]
+inherits = "release"
+lto = "thin"
 codegen-units = 1
 strip = true
 

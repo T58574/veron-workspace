@@ -9,6 +9,10 @@ Unicode True
   !define VERSION "0.2.2"
 !endif
 
+!ifndef BUILD_DIR
+  !define BUILD_DIR "..\..\src-tauri\target\release"
+!endif
+
 !define APP_NAME "Veron"
 !define APP_EXE "veron.exe"
 !define PUBLISHER "Veron"
@@ -55,7 +59,7 @@ Section "Veron Desktop (required)" SecMain
   nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
   Sleep 400
 
-  File "..\..\src-tauri\target\release\${APP_EXE}"
+  File "${BUILD_DIR}\${APP_EXE}"
   File "..\..\src-tauri\icon.ico"
 
   ; Remember install dir

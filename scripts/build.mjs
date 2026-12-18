@@ -4,6 +4,7 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bumpAllVersionFiles, VERSION_FILES } from './bump-version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -82,24 +83,6 @@ function bumpSemver(version, kind) {
   if (kind === 'major') return `${parts[0] + 1}.0.0`;
   if (kind === 'minor') return `${parts[0]}.${parts[1] + 1}.0`;
   return `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
-}
-
-function writeCargoVersion(relPath, nextVersion) {
-  const full = path.join(rootDir, relPath);
-  const raw = fs.readFileSync(full, 'utf8');
-  const updated = raw.replace(/^version\s*=\s*"[^"]+"/m, `version = "${nextVersion}"`);
-  fs.writeFileSync(full, updated, 'utf8');
-}
-
-function writeVeronVersion(nextVersion) {
-  const pkgPath = path.join(rootDir, 'package.json');
-  const pkgRaw = fs.readFileSync(pkgPath, 'utf8');
-  fs.writeFileSync(
-    pkgPath,
-    pkgRaw.replace(/"version"\s*:\s*"[^"]+"/, `"version": "${nextVersion}"`),
-    'utf8',
-  );
-  writeCargoVersion(tauriCargo, nextVersion);
 }
 
 // ---------------------------------------------------------------------------
@@ -233,9 +216,9 @@ async function versionMenu(ask) {
   const vVeron = readPackageVersion();
   const next = await promptVersionBump(vVeron, ask);
   if (!next) return;
-  writeVeronVersion(next);
-  console.log(`${c.green}▸ package.json + src-tauri/Cargo.toml -> v${next}${c.reset}`);
-  await maybeCommitAndTag(next, ['package.json', tauriCargo], ask);
+  bumpAllVersionFiles(next);
+  console.log(`${c.green}▸ updated ${VERSION_FILES.join(', ')} -> v${next}${c.reset}`);
+  await maybeCommitAndTag(next, VERSION_FILES, ask);
 }
 
 async function devSubmenu(ask) {

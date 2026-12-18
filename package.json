@@ -31,6 +31,7 @@
     "veron": "cargo run --manifest-path src-tauri/Cargo.toml",
     "build:all": "node scripts/build.mjs --all",
     "build:menu": "node scripts/build.mjs",
+    "bump": "node scripts/bump-version.mjs",
     "start": "cargo run --manifest-path src-tauri/Cargo.toml --release",
     "shots": "node scripts/shots.mjs"
   },

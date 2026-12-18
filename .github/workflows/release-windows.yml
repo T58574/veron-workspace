@@ -1,6 +1,27 @@
 name: Build Windows Installer & Linux Bridge
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version without leading 'v'"
+        required: true
+        type: string
+      ref:
+        description: "Git ref (tag or SHA) to check out and build"
+        required: false
+        type: string
+        default: ""
+      publish_release:
+        description: "Create or update a GitHub Release with the built artifacts"
+        required: false
+        type: boolean
+        default: true
+      bridge_ref:
+        description: "Git ref (branch or tag) of T58574/veron-bridge to bundle"
+        required: false
+        type: string
+        default: "main"
   workflow_dispatch:
     inputs:
       version:
@@ -34,21 +55,22 @@ jobs:
       publish: ${{ steps.resolve.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
       - name: Resolve version and release flag
         id: resolve
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          INPUT_VER="$(printf '%s' "${{ inputs.version }}" | tr -d '[:space:]')"
+          INPUT_VER="${INPUT_VER#v}"
+          if [ -n "$INPUT_VER" ]; then
+            VERSION="$INPUT_VER"
+            PUBLISH="${{ inputs.publish_release }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
             PUBLISH="true"
           else
-            INPUT_VER="$(printf '%s' "${{ inputs.version }}" | tr -d '[:space:]')"
-            INPUT_VER="${INPUT_VER#v}"
-            if [ -n "$INPUT_VER" ]; then
-              VERSION="$INPUT_VER"
-            else
-              VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n1)"
-            fi
+            VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' src-tauri/Cargo.toml | head -n1)"
             PUBLISH="${{ inputs.publish_release }}"
           fi
           if [ -z "$VERSION" ]; then
@@ -64,6 +86,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
       - uses: actions/download-artifact@v8
         with:
           name: linux-bridge-dist
@@ -84,10 +108,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - name: Build Veron Desktop release binary
+      - name: Build Veron Desktop dist binary
         env:
           VERON_UPDATE_PUBKEY: ${{ vars.VERON_UPDATE_PUBKEY }}
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release
+        run: cargo build --manifest-path src-tauri/Cargo.toml --profile dist
       - name: Build Windows NSIS Setup Installer and Portable ZIP
         shell: pwsh
         run: |
@@ -99,8 +123,8 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
           $ver = "${{ needs.meta.outputs.version }}"
-          makensis "/DVERSION=$ver" "/DHAS_BRIDGE=1" packaging/windows/veron.nsi
-          Compress-Archive -Path "src-tauri/target/release/veron.exe" -DestinationPath "dist-installer/Veron-$ver-x64-portable.zip" -Force
+          makensis "/DVERSION=$ver" "/DBUILD_DIR=..\..\src-tauri\target\dist" "/DHAS_BRIDGE=1" packaging/windows/veron.nsi
+          Compress-Archive -Path "src-tauri/target/dist/veron.exe" -DestinationPath "dist-installer/Veron-$ver-x64-portable.zip" -Force
       - uses: actions/upload-artifact@v7
         with:
           name: windows-dist

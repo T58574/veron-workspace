@@ -1,0 +1,87 @@
+name: Auto-Bump Version & Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump Version & Tag
+    runs-on: ubuntu-latest
+    outputs:
+      bumped: ${{ steps.bump.outputs.bumped }}
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Bump version and push tag
+        id: bump
+        run: |
+          set -euo pipefail
+
+          HEAD_MSG="$(git log -1 --pretty=%B)"
+          HEAD_SUBJECT="$(git log -1 --pretty=%s)"
+
+          if printf '%s' "$HEAD_SUBJECT" | grep -qE '^chore\(release\):'; then
+            echo "Skipping release commit."
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if printf '%s' "$HEAD_MSG" | grep -qiE '\[(skip release|no release|skip ci)\]'; then
+            echo "Skipping due to commit marker."
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git tag --points-at HEAD | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "HEAD already has a release tag."
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          NEXT_VERSION="$(node scripts/bump-version.mjs --auto --print-version)"
+          TAG="v${NEXT_VERSION}"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists; skipping."
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock packaging/windows/veron.nsi CHANGELOG.md
+          git commit -m "chore(release): bump version to ${NEXT_VERSION}"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin HEAD:main "refs/tags/${TAG}"
+
+          echo "bumped=true" >> "$GITHUB_OUTPUT"
+          echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build & Publish Release
+    needs: [bump]
+    if: needs.bump.outputs.bumped == 'true'
+    uses: ./.github/workflows/release-windows.yml
+    with:
+      version: ${{ needs.bump.outputs.version }}
+      ref: ${{ needs.bump.outputs.tag }}
+      publish_release: true
+    secrets: inherit
