@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-18
+
 ### Removed
 - Removed the embedded-browser `AGY Hub` launcher and `/api/agy/hub/*` endpoints (remote OAuth sign-in flow cannot complete cleanly over single-port SSH forwarding inside WebView2); AGY CLI live theme sync remains enabled.
 
