@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-18
+
+### Changed
+- chore(build): optimize Rust build profiles and automate version bumps on push
+
 ### Changed
 - **Faster Rust Builds by Default:** Switched `[profile.release]` to parallel codegen without LTO for rapid local rebuilds, added `[profile.dev.package."*"] opt-level = 2`, moved `lto = "thin"` + `codegen-units = 1` to `[profile.dist]` for release installers, narrowed `tokio` features, and enabled Rust's bundled `rust-lld` linker on Windows MSVC via `.cargo/config.toml`.
 - **Automatic Versioning & Release on Push:** Added `scripts/bump-version.mjs` and `.github/workflows/auto-release.yml` to automatically bump versions across all tracked manifests, update `CHANGELOG.md`, tag `vX.Y.Z`, and publish GitHub Releases on pushes to `main` (with `[skip release]`, `[minor]`, and `[major]` commit markers); replaced the hardcoded UI version fallback in `GeneralSection.tsx` with build-time `import.meta.env.VITE_APP_VERSION`.
