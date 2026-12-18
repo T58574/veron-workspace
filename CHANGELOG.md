@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-18
+
 ### Added
 - **AGY CLI Live Theme Sync:** Export Veron's active palette (including built-in and custom themes) to `~/.gemini/antigravity-cli/themes/veron.json` locally and per SSH user with debounced auto-sync and one-click sync in Settings -> Appearance (`POST /api/agy/theme/sync`).
 - **Per-User Isolated AGY Hub in Built-In Browser:** Launch `agy --hub` directly from a dedicated button in the built-in browser toolbar and empty tab state when an SSH server is configured, using per-UID port selection, `0600` token state files, dedicated SSH `-L` forwarding, one-click stop, and `#t=` token masking in the address bar (`/api/agy/hub/{status,start,stop}`).
