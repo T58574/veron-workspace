@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import {
   loadThemeSettings,
   resolveTheme,
@@ -8,12 +8,15 @@ import {
   ServerTheme,
   ThemeSettings,
   SavedCustomTheme,
+  VeronTheme,
   DEFAULT_THEME_ID,
   DEFAULT_FONT_FAMILY,
   DEFAULT_FONT_SIZE,
   DEFAULT_LINE_HEIGHT,
 } from '../services/theme';
-import { updateSettings } from '../services/api';
+import { buildAgyThemeFile } from '../services/agyTheme';
+import { loadAgyThemeSyncEnabled } from '../services/preferences';
+import { syncAgyTheme, updateSettings } from '../services/api';
 import { useI18n } from '../i18n';
 import { useLatest } from './useLatest';
 
@@ -28,12 +31,29 @@ export function useThemeSettings(showToast: (msg: string) => void) {
 
   const activeTheme = resolveTheme(themeSettings);
   const themeSettingsRef = useLatest(themeSettings);
+  const agySyncTimerRef = useRef<number | null>(null);
+
+  const scheduleAgyThemeSync = useCallback((resolved: VeronTheme) => {
+    if (!loadAgyThemeSyncEnabled()) return;
+    if (agySyncTimerRef.current !== null) {
+      window.clearTimeout(agySyncTimerRef.current);
+    }
+    agySyncTimerRef.current = window.setTimeout(() => {
+      agySyncTimerRef.current = null;
+      syncAgyTheme(buildAgyThemeFile(resolved), {
+        setActiveScheme: false,
+        syncLocal: true,
+        syncServers: true,
+      }).catch(() => {});
+    }, 250);
+  }, []);
 
   const commitTheme = useCallback((next: ThemeSettings) => {
     const resolved = applyThemeSettings(next);
     setThemeSettings(next);
+    scheduleAgyThemeSync(resolved);
     return resolved;
-  }, []);
+  }, [scheduleAgyThemeSync]);
 
   const syncFromServer = useCallback((server: ServerTheme) => {
     const current = themeSettingsRef.current;

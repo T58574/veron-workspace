@@ -37,6 +37,7 @@ export const PREFERENCE_KEYS = {
   browserShowFullUrl: 'veron_browser_show_full_url',
   browserAnnotationScreenshots: 'veron_browser_annotation_screenshots',
   browserTrafficRouting: 'veron_browser_traffic_routing',
+  agyThemeSyncEnabled: 'veron_agy_theme_sync',
 } as const;
 
 /** The key of the per-status sound preference. */
@@ -222,4 +223,15 @@ export function saveDefaultCwd(cwd: string | null, storage: PreferenceStorage = 
   } else {
     storage.remove(PREFERENCE_KEYS.defaultCwd);
   }
+}
+
+export function loadAgyThemeSyncEnabled(storage: PreferenceStorage = browserStorage): boolean {
+  return readBoolean(PREFERENCE_KEYS.agyThemeSyncEnabled, false, storage);
+}
+
+export function saveAgyThemeSyncEnabled(
+  enabled: boolean,
+  storage: PreferenceStorage = browserStorage
+): void {
+  writeBoolean(PREFERENCE_KEYS.agyThemeSyncEnabled, enabled, storage);
 }

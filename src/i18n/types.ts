@@ -208,6 +208,15 @@ export interface Translations {
       lineHeightLabel: string;
       lineHeightDesc: string;
       resetTypography: string;
+      agySyncTitle: string;
+      agySyncDesc: string;
+      agySyncToggleLabel: string;
+      agySyncToggleDesc: string;
+      agySyncNow: string;
+      agySyncing: string;
+      agySyncDone: string;
+      agySyncNoneFound: string;
+      agySyncFailed: string;
     };
     terminal: {
       soundTitle: string;
@@ -545,6 +554,14 @@ export interface Translations {
     annotationAttached: string;
     pageLinkCopied: string;
     agentPrompt: string;
+    agyHub: string;
+    agyHubOpenTitle: string;
+    agyHubStarting: string;
+    agyHubOpened: string;
+    agyHubStop: string;
+    agyHubStopped: string;
+    agyHubFailed: string;
+    agyHubEmptyDesc: string;
   };
   captures: {
     title: string;

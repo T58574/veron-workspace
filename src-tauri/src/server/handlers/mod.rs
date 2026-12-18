@@ -1,3 +1,4 @@
+pub mod agy;
 pub mod bridge;
 pub mod browser;
 pub mod captures;

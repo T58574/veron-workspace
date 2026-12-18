@@ -139,3 +139,12 @@ Non-loopback clients receive `403 Forbidden` unless LAN sharing is enabled (`--l
 | `GET` | `/api/browser/native/state` | Returns current URL, tab state, loading state, and visibility. |
 | `POST` | `/api/browser/downloads/open` | Opens `<data_dir>/downloads/` in the OS file explorer. |
 | `POST` | `/api/browser/open` | Launches an external companion browser profile. |
+
+### Antigravity CLI (`agy 1.6.0+`)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/agy/theme/sync` | Writes the active Veron palette to `~/.gemini/antigravity-cli/themes/veron.json` locally and per SSH user (`0600` settings update when `set_active_scheme: true`). |
+| `GET` | `/api/agy/hub/status` | Checks whether a managed `agy --hub` tunnel/process is active for `server_id` (or local when omitted). |
+| `POST` | `/api/agy/hub/start` | Starts or reuses a per-UID isolated `agy --hub` instance (`0600` token state) and opens a local SSH `-L` forward returning `http://localhost:<local_port>/#t=<token>`. |
+| `POST` | `/api/agy/hub/stop` | Stops the local SSH `-L` forward and terminates that user's managed `agy --hub` process. |

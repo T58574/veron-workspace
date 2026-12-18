@@ -7,3 +7,4 @@ export * from './api/servers';
 export * from './api/configs';
 export * from './api/browser';
 export * from './api/updater';
+export * from './api/agy';

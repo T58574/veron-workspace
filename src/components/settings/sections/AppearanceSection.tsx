@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { Palette, RotateCcw, Type, Plus, Save, Sparkles } from 'lucide-react';
+import { Palette, RotateCcw, Type, Plus, Save, Sparkles, RefreshCw } from 'lucide-react';
 import { SettingCard } from '../ui/SettingCard';
 import { SettingRow } from '../ui/SettingRow';
+import { SettingToggle } from '../ui/SettingToggle';
 import { ThemePreviewCard } from './ThemePreviewCard';
 import {
   VeronTheme,
@@ -18,6 +19,9 @@ import {
   resolvePresetTheme,
   resolveSavedCustomTheme,
 } from '../../../services/theme';
+import { buildAgyThemeFile } from '../../../services/agyTheme';
+import { loadAgyThemeSyncEnabled, saveAgyThemeSyncEnabled } from '../../../services/preferences';
+import { syncAgyTheme } from '../../../services/api';
 import { useI18n } from '../../../i18n';
 
 interface AppearanceSectionProps {
@@ -48,8 +52,45 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
   onSetLineHeight,
   onResetTypography,
 }) => {
-  const { t } = useI18n();
+  const { t, interpolate } = useI18n();
   const ap = t.settings.appearance;
+
+  const [agySyncEnabled, setAgySyncEnabled] = useState<boolean>(() => loadAgyThemeSyncEnabled());
+  const [agySyncBusy, setAgySyncBusy] = useState<boolean>(false);
+  const [agySyncStatus, setAgySyncStatus] = useState<string | null>(null);
+  const [agySyncError, setAgySyncError] = useState<boolean>(false);
+
+  const runAgySync = async (setActiveScheme: boolean) => {
+    if (!activeTheme || agySyncBusy) return;
+    setAgySyncBusy(true);
+    setAgySyncError(false);
+    try {
+      const res = await syncAgyTheme(buildAgyThemeFile(activeTheme), {
+        setActiveScheme,
+        syncLocal: true,
+        syncServers: true,
+      });
+      if (res.synced_count > 0) {
+        setAgySyncStatus(interpolate(ap.agySyncDone, { count: res.synced_count }));
+      } else {
+        setAgySyncStatus(ap.agySyncNoneFound);
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setAgySyncError(true);
+      setAgySyncStatus(interpolate(ap.agySyncFailed, { error: msg }));
+    } finally {
+      setAgySyncBusy(false);
+    }
+  };
+
+  const handleToggleAgySync = (next: boolean) => {
+    setAgySyncEnabled(next);
+    saveAgyThemeSyncEnabled(next);
+    if (next) {
+      runAgySync(true).catch(() => {});
+    }
+  };
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState<string>('');
@@ -411,6 +452,43 @@ export const AppearanceSection: React.FC<AppearanceSectionProps> = ({
               </span>
             </div>
           </SettingRow>
+        </div>
+      </SettingCard>
+
+      {/* 5. AGY CLI Live Theme Sync */}
+      <SettingCard
+        icon={<RefreshCw className="w-4 h-4" />}
+        title={ap.agySyncTitle}
+        description={ap.agySyncDesc}
+      >
+        <div className="flex flex-col gap-3">
+          <SettingRow label={ap.agySyncToggleLabel} description={ap.agySyncToggleDesc}>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={agySyncBusy || !activeTheme}
+                onClick={() => runAgySync(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-veron-control hover:bg-veron-controlHover border border-veron-border text-veron-text disabled:opacity-40 transition-colors"
+              >
+                <RefreshCw className={`w-3 h-3 ${agySyncBusy ? 'animate-spin text-accent' : ''}`} />
+                <span>{agySyncBusy ? ap.agySyncing : ap.agySyncNow}</span>
+              </button>
+              <SettingToggle
+                checked={agySyncEnabled}
+                onChange={handleToggleAgySync}
+                label={ap.agySyncToggleLabel}
+              />
+            </div>
+          </SettingRow>
+          {agySyncStatus && (
+            <p
+              className={`text-[11px] ${
+                agySyncError ? 'text-veron-danger' : 'text-veron-muted'
+              }`}
+            >
+              {agySyncStatus}
+            </p>
+          )}
         </div>
       </SettingCard>
     </div>
