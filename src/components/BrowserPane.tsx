@@ -5,12 +5,9 @@ import {
   openBrowserDownloadsFolder,
   sendNativeBrowserAction,
   sendSessionInput,
-  getAgyHubStatus,
-  startAgyHub,
-  stopAgyHub,
 } from '../services/api';
 import { loadServers } from '../services/serverRegistry';
-import { useServers, useUniqueServers } from '../hooks/useServers';
+import { useUniqueServers } from '../hooks/useServers';
 import { useI18n } from '../i18n';
 import { useBrowserPreferences } from '../hooks/useBrowserPreferences';
 import { useLatest } from '../hooks/useLatest';
@@ -60,13 +57,10 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
 
   // Address bar & utility states
   const [isCopied, setIsCopied] = useState<boolean>(false);
-  const allServers = useServers();
   const servers = useUniqueServers();
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
   const [menuSubView, setMenuSubView] = useState<'main' | 'proxy'>('main');
   const [isDeviceMode, setIsDeviceMode] = useState<boolean>(false);
-  const [isAgyHubLoading, setIsAgyHubLoading] = useState<boolean>(false);
-  const [isAgyHubRunning, setIsAgyHubRunning] = useState<boolean>(false);
 
   // Fullscreen state
   const [internalFullscreen, setInternalFullscreen] = useState<boolean>(false);
@@ -296,83 +290,12 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
     }
   };
 
-  const activeServer =
-    allServers.find((s) => s.id === activeTab.serverId) ??
-    servers.find((s) => s.id === activeTab.serverId);
-  const hubServer =
-    activeServer ??
-    allServers.find((s) => s.id === route.serverId) ??
-    servers[0] ??
-    null;
-  const hubTargetLabel = hubServer
-    ? `${hubServer.user}@${hubServer.name}`
-    : '';
-
-  const hubServerId = hubServer?.id ?? null;
-
-  useEffect(() => {
-    if (!hubServerId) {
-      setIsAgyHubRunning(false);
-      return;
-    }
-    let cancelled = false;
-    getAgyHubStatus(hubServerId)
-      .then((res) => {
-        if (!cancelled) setIsAgyHubRunning(res.running);
-      })
-      .catch(() => {
-        if (!cancelled) setIsAgyHubRunning(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [hubServerId]);
-
-  const handleOpenAgyHub = async () => {
-    if (!hubServer || isAgyHubLoading) return;
-    setIsAgyHubLoading(true);
-    onToast?.(interpolate(t.browser.agyHubStarting, { target: hubTargetLabel }));
-    try {
-      const res = await startAgyHub(hubServer.id);
-      setIsAgyHubRunning(res.running);
-      if (res.url) {
-        navigateTo(res.url);
-        onToast?.(
-          interpolate(t.browser.agyHubOpened, {
-            target: hubTargetLabel,
-            port: String(res.local_port ?? res.remote_port ?? ''),
-          })
-        );
-      }
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      onToast?.(interpolate(t.browser.agyHubFailed, { error: msg }));
-    } finally {
-      setIsAgyHubLoading(false);
-    }
-  };
-
-  const handleStopAgyHub = async () => {
-    if (!hubServer || isAgyHubLoading) return;
-    setIsAgyHubLoading(true);
-    try {
-      await stopAgyHub(hubServer.id);
-      setIsAgyHubRunning(false);
-      onToast?.(interpolate(t.browser.agyHubStopped, { target: hubTargetLabel }));
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
-      onToast?.(interpolate(t.browser.agyHubFailed, { error: msg }));
-    } finally {
-      setIsAgyHubLoading(false);
-    }
-  };
-
+  const activeServer = servers.find((s) => s.id === activeTab.serverId);
   const isHttps = activeTab.url.toLowerCase().startsWith('https://');
   const currentDomain = getDomainFromUrl(activeTab.url || inputUrl);
   // The address bar shows the domain, or the whole URL when the preference
-  // says so (redacting `#t=` AGY Hub sign-in tokens from visual display).
-  const safeFullUrl = activeTab.url.replace(/#t=[^&\s]+/, '#t=••••');
-  const displayUrl = browserPreferences.showFullUrl ? safeFullUrl : currentDomain;
+  // says so.
+  const displayUrl = browserPreferences.showFullUrl ? activeTab.url : currentDomain;
 
   return (
     <div
@@ -415,12 +338,6 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
         isCopied={isCopied}
         onCopy={handleCopy}
         onAgentShare={handleAgentShare}
-        canOpenAgyHub={hubServer !== null}
-        agyHubTargetName={hubTargetLabel}
-        isAgyHubLoading={isAgyHubLoading}
-        isAgyHubRunning={isAgyHubRunning}
-        onOpenAgyHub={handleOpenAgyHub}
-        onStopAgyHub={handleStopAgyHub}
         isMenuOpen={isMenuOpen}
         onToggleMenu={() => setIsMenuOpen((prev) => !prev)}
         menuRef={menuRef}
@@ -510,9 +427,6 @@ export const BrowserPane: React.FC<BrowserPaneProps> = ({
           <BrowserEmptyState
             onNavigate={navigateTo}
             onOpenExternal={handleOpenExternal}
-            agyHubTargetName={hubServer ? hubTargetLabel : undefined}
-            isAgyHubLoading={isAgyHubLoading}
-            onOpenAgyHub={hubServer ? handleOpenAgyHub : undefined}
           />
         )}
       </div>

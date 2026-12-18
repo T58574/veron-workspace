@@ -107,24 +107,6 @@ impl SshOptions {
         }
     }
 
-    /// Long-lived local TCP port forward: `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<remote> host`.
-    pub fn local_forward(local_port: u16, remote_port: u16) -> Self {
-        Self {
-            connect_timeout_secs: Some(15),
-            batch_mode: true,
-            exit_on_forward_failure: true,
-            server_alive_interval: Some(15),
-            server_alive_count_max: Some(3),
-            tcp_keep_alive: true,
-            extra_args: vec![
-                "-N".to_string(),
-                "-L".to_string(),
-                format!("127.0.0.1:{}:127.0.0.1:{}", local_port, remote_port),
-            ],
-            ..Default::default()
-        }
-    }
-
     /// The `-o` option values, in a stable order.
     pub fn option_args(&self) -> Vec<String> {
         let mut opts = vec!["StrictHostKeyChecking=accept-new".to_string()];

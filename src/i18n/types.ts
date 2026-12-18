@@ -554,14 +554,6 @@ export interface Translations {
     annotationAttached: string;
     pageLinkCopied: string;
     agentPrompt: string;
-    agyHub: string;
-    agyHubOpenTitle: string;
-    agyHubStarting: string;
-    agyHubOpened: string;
-    agyHubStop: string;
-    agyHubStopped: string;
-    agyHubFailed: string;
-    agyHubEmptyDesc: string;
   };
   captures: {
     title: string;

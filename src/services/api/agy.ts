@@ -19,16 +19,6 @@ export interface AgyThemeSyncResponse {
   synced_count: number;
 }
 
-export interface AgyHubStatusResponse {
-  running: boolean;
-  server_id?: string | null;
-  local_port?: number;
-  remote_port?: number;
-  pid?: number;
-  url?: string;
-  reused: boolean;
-}
-
 export async function syncAgyTheme(
   themeJson: AgyThemeFile,
   options: {
@@ -49,33 +39,5 @@ export async function syncAgyTheme(
     },
     timeoutMs: 25000,
     errorMessage: 'Failed to sync theme to AGY CLI',
-  });
-}
-
-export async function getAgyHubStatus(serverId?: string | null): Promise<AgyHubStatusResponse> {
-  const qs = serverId ? `?server_id=${encodeURIComponent(serverId)}` : '';
-  return apiJson<AgyHubStatusResponse>(`/api/agy/hub/status${qs}`, {
-    timeoutMs: 5000,
-    errorMessage: 'Failed to query AGY Hub status',
-  });
-}
-
-export async function startAgyHub(serverId?: string | null): Promise<AgyHubStatusResponse> {
-  return apiJson<AgyHubStatusResponse>('/api/agy/hub/start', {
-    method: 'POST',
-    body: { server_id: serverId ?? null },
-    timeoutMs: 30000,
-    errorMessage: 'Failed to start AGY Hub',
-  });
-}
-
-export async function stopAgyHub(
-  serverId?: string | null
-): Promise<{ success: boolean; stopped: boolean }> {
-  return apiJson<{ success: boolean; stopped: boolean }>('/api/agy/hub/stop', {
-    method: 'POST',
-    body: { server_id: serverId ?? null },
-    timeoutMs: 15000,
-    errorMessage: 'Failed to stop AGY Hub',
   });
 }

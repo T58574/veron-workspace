@@ -5,14 +5,11 @@ import {
   Check,
   Copy,
   Globe,
-  Layers,
-  Loader2,
   Lock,
   MoreHorizontal,
   RotateCw,
   Scan,
   Sparkles,
-  Square,
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
@@ -38,13 +35,6 @@ interface BrowserToolbarProps {
   isCopied: boolean;
   onCopy: () => void;
   onAgentShare: () => void;
-  /** Shows the dedicated AGY Hub launcher button when an SSH server is configured. */
-  canOpenAgyHub?: boolean;
-  agyHubTargetName?: string;
-  isAgyHubLoading?: boolean;
-  isAgyHubRunning?: boolean;
-  onOpenAgyHub?: () => void;
-  onStopAgyHub?: () => void;
   isMenuOpen: boolean;
   onToggleMenu: () => void;
   menuRef: React.RefObject<HTMLDivElement | null>;
@@ -72,12 +62,6 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   isCopied,
   onCopy,
   onAgentShare,
-  canOpenAgyHub = false,
-  agyHubTargetName = '',
-  isAgyHubLoading = false,
-  isAgyHubRunning = false,
-  onOpenAgyHub,
-  onStopAgyHub,
   isMenuOpen,
   onToggleMenu,
   menuRef,
@@ -195,43 +179,8 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
         </div>
       </div>
 
-      {/* Right Actions: AGY Hub, Sparkles / Bot & More Menu */}
+      {/* Right Actions: Sparkles / Bot & More Menu */}
       <div className="flex items-center gap-1 shrink-0 relative">
-        {canOpenAgyHub && onOpenAgyHub && (
-          <div className="flex items-center rounded-full bg-veron-control border border-veron-border overflow-hidden shrink-0 shadow-sm">
-            <button
-              type="button"
-              disabled={isAgyHubLoading}
-              onClick={onOpenAgyHub}
-              title={t.browser.agyHubOpenTitle.replace('{target}', agyHubTargetName)}
-              aria-label={t.browser.agyHub}
-              className="flex items-center gap-1.5 h-7 px-2.5 text-xs font-medium text-veron-text hover:bg-veron-controlHover disabled:opacity-50 transition-colors"
-            >
-              {isAgyHubLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-              ) : (
-                <Layers className={`w-3.5 h-3.5 ${isAgyHubRunning ? 'text-accent' : 'text-veron-muted'}`} />
-              )}
-              <span>{t.browser.agyHub}</span>
-              {isAgyHubRunning && !isAgyHubLoading && (
-                <span className="w-1.5 h-1.5 rounded-full bg-veron-success" />
-              )}
-            </button>
-            {isAgyHubRunning && onStopAgyHub && (
-              <button
-                type="button"
-                disabled={isAgyHubLoading}
-                onClick={onStopAgyHub}
-                title={t.browser.agyHubStop}
-                aria-label={t.browser.agyHubStop}
-                className="h-7 px-1.5 border-l border-veron-border text-veron-muted hover:text-veron-danger hover:bg-veron-controlHover disabled:opacity-40 transition-colors"
-              >
-                <Square className="w-2.5 h-2.5 fill-current" />
-              </button>
-            )}
-          </div>
-        )}
-
         <button
           type="button"
           onClick={onAgentShare}

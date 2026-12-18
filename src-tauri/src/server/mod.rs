@@ -608,22 +608,10 @@ pub fn create_router(state: AppState) -> Router {
             post(handlers::browser::open_browser_handler),
         )
         .route("/api/browser/proxy", any(disabled_browser_proxy_handler))
-        // Antigravity CLI (agy 1.6.0+) theme sync & per-user Hub launcher
+        // Antigravity CLI (agy 1.6.0+) live theme sync
         .route(
             "/api/agy/theme/sync",
             post(handlers::agy::sync_agy_theme_handler),
-        )
-        .route(
-            "/api/agy/hub/status",
-            get(handlers::agy::status_agy_hub_handler),
-        )
-        .route(
-            "/api/agy/hub/start",
-            post(handlers::agy::start_agy_hub_handler),
-        )
-        .route(
-            "/api/agy/hub/stop",
-            post(handlers::agy::stop_agy_hub_handler),
         )
         // WebSocket terminal multiplexer route
         .route(
