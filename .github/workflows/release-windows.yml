@@ -158,13 +158,55 @@ jobs:
     needs: [meta, windows-installer, linux-bridge]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
       - name: Generate SHA256SUMS.txt
         working-directory: artifacts
-        run: sha256sum * > SHA256SUMS.txt
+        run: find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' ! -name 'latest.json' | sed 's|^\./||' | sort | xargs sha256sum > SHA256SUMS.txt
+      - name: Scan release binaries with VirusTotal
+        if: needs.meta.outputs.publish == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+        run: |
+          node scripts/virustotal-scan.mjs \
+            --out "${RUNNER_TEMP}/vt-report.json" \
+            --max-wait-secs 240 \
+            artifacts/Veron-*.exe \
+            artifacts/Veron-*.zip \
+            artifacts/veron-bridge-*.tar.gz
+      - name: Generate structured release notes
+        env:
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          BRIDGE_REF: ${{ inputs.bridge_ref || 'main' }}
+        run: |
+          VT_ARGS=()
+          if [ -f "${RUNNER_TEMP}/vt-report.json" ]; then
+            VT_ARGS=(--vt-report "${RUNNER_TEMP}/vt-report.json")
+          fi
+          node scripts/release-notes.mjs \
+            --version "${RELEASE_VERSION}" \
+            --tag "${RELEASE_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --changelog CHANGELOG.md \
+            --checksums artifacts/SHA256SUMS.txt \
+            --artifacts-dir artifacts \
+            --extra-note "Bundled \`veron-bridge\` ref: \`${BRIDGE_REF}\`" \
+            --out "${RUNNER_TEMP}/release-notes.md" \
+            --notes-out "${RUNNER_TEMP}/release-summary.txt" \
+            "${VT_ARGS[@]}"
+          cat "${RUNNER_TEMP}/release-notes.md" >> "${GITHUB_STEP_SUMMARY}"
       - name: Generate latest.json update manifest
         working-directory: artifacts
         env:
@@ -172,6 +214,7 @@ jobs:
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
           GITHUB_REPO: ${{ github.repository }}
           VERON_UPDATE_SIGNING_KEY: ${{ secrets.VERON_UPDATE_SIGNING_KEY }}
+          RELEASE_SUMMARY_PATH: ${{ runner.temp }}/release-summary.txt
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
@@ -181,6 +224,13 @@ jobs:
           const tag = process.env.RELEASE_TAG;
           const repo = process.env.GITHUB_REPO;
           const signingKeyRaw = (process.env.VERON_UPDATE_SIGNING_KEY || '').trim();
+          const summaryPath = process.env.RELEASE_SUMMARY_PATH;
+
+          let releaseNotes = `Veron ${tag} release. See GitHub Release notes and CHANGELOG.md for details.`;
+          if (summaryPath && fs.existsSync(summaryPath)) {
+            const loaded = fs.readFileSync(summaryPath, 'utf8').trim();
+            if (loaded) releaseNotes = loaded;
+          }
 
           const sums = new Map();
           for (const line of fs.readFileSync('SHA256SUMS.txt', 'utf8').split(/\r?\n/)) {
@@ -223,7 +273,7 @@ jobs:
           const manifest = {
             version,
             pub_date: new Date().toISOString(),
-            notes: `Veron ${tag} release. See GitHub Release notes and CHANGELOG.md for details.`,
+            notes: releaseNotes,
             installer: makeAsset(`Veron-${version}-x64-setup.exe`),
             portable: makeAsset(`Veron-${version}-x64-portable.zip`),
           };
@@ -242,4 +292,5 @@ jobs:
           tag_name: ${{ needs.meta.outputs.tag }}
           name: Veron ${{ needs.meta.outputs.tag }}
           files: artifacts/*
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/release-notes.md
+          generate_release_notes: false

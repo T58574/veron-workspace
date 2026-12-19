@@ -185,36 +185,21 @@ function updateNsisInstaller(nextVersion) {
   fs.writeFileSync(filePath, updated, 'utf8');
 }
 
-function formatCommitChangelog(commits) {
-  const groups = {
-    Added: [],
-    Fixed: [],
-    Changed: [],
+import { formatCommitMarkdown } from './release-notes.mjs';
+
+function extractUnreleasedSection(normalized) {
+  const headerRe = /^## \[Unreleased\][ \t]*\n/m;
+  const headerMatch = headerRe.exec(normalized);
+  if (!headerMatch) return null;
+  const start = headerMatch.index + headerMatch[0].length;
+  const rest = normalized.slice(start);
+  const nextHeadingRe = /^## \[/m;
+  const nextMatch = nextHeadingRe.exec(rest);
+  const body = nextMatch ? rest.slice(0, nextMatch.index) : rest;
+  return {
+    insertAt: start,
+    body: body.trim(),
   };
-
-  for (const { subject } of commits) {
-    const clean = subject.replace(/\[(?:minor|major|skip release|no release)\]/gi, '').trim();
-    if (!clean) continue;
-    if (/^feat(\([^)]+\))?!?:/i.test(clean)) {
-      groups.Added.push(`- ${clean}`);
-    } else if (/^fix(\([^)]+\))?!?:/i.test(clean)) {
-      groups.Fixed.push(`- ${clean}`);
-    } else {
-      groups.Changed.push(`- ${clean}`);
-    }
-  }
-
-  const sections = [];
-  for (const [heading, items] of Object.entries(groups)) {
-    if (items.length > 0) {
-      sections.push(`### ${heading}\n${items.join('\n')}`);
-    }
-  }
-
-  if (sections.length === 0) {
-    return '### Changed\n- Maintenance release.';
-  }
-  return sections.join('\n\n');
 }
 
 function updateChangelog(nextVersion, commits) {
@@ -230,27 +215,26 @@ function updateChangelog(nextVersion, commits) {
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const unreleasedMatch = normalized.match(/^## \[Unreleased\]\n([\s\S]*?)(?=\n## \[|\s*$)/m);
+  const unreleased = extractUnreleasedSection(normalized);
 
   let updated;
-  if (unreleasedMatch) {
-    const bodyBetween = unreleasedMatch[1].trim();
-    if (bodyBetween.length > 0) {
+  if (unreleased) {
+    if (unreleased.body.length > 0) {
       // Promote existing Unreleased notes into the new version heading.
-      updated = normalized.replace(
-        /^## \[Unreleased\]\n/m,
-        `## [Unreleased]\n\n## [${nextVersion}] - ${today}\n`,
-      );
+      updated =
+        normalized.slice(0, unreleased.insertAt) +
+        `\n## [${nextVersion}] - ${today}\n` +
+        normalized.slice(unreleased.insertAt);
     } else {
-      // Unreleased is empty; synthesize concise section from git commits.
-      const generated = formatCommitChangelog(commits);
-      updated = normalized.replace(
-        /^## \[Unreleased\]\n/m,
-        `## [Unreleased]\n\n## [${nextVersion}] - ${today}\n\n${generated}\n`,
-      );
+      // Unreleased is empty; synthesize structured section from git commits.
+      const generated = formatCommitMarkdown(commits);
+      updated =
+        normalized.slice(0, unreleased.insertAt) +
+        `\n## [${nextVersion}] - ${today}\n\n${generated}\n` +
+        normalized.slice(unreleased.insertAt);
     }
   } else {
-    const generated = formatCommitChangelog(commits);
+    const generated = formatCommitMarkdown(commits);
     updated = `# Changelog\n\n## [Unreleased]\n\n## [${nextVersion}] - ${today}\n\n${generated}\n\n${normalized}`;
   }
 

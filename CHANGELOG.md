@@ -6,18 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.2.5] - 2026-12-19
-
 ### Added
-- feat(agent-docs): auto-provision veron-bridge and MCP rules in GEMINI.md
+- **VirusTotal Release Scanning:** Release workflows now look up and upload downloadable binaries (`.exe`, `.zip`, `.tar.gz`) to VirusTotal API v3 when `VIRUSTOTAL_API_KEY` is configured, pacing requests for the free tier and never blocking releases on API outages or rate limits.
+- **Structured Release Notes:** Replaced bare compare-link GitHub Release notes with categorized changelog sections, full commit descriptions, download sizes, SHA-256 verification tables, VirusTotal report links, and a populated `latest.json` summary for the in-app updater.
+
+### Fixed
+- **Changelog Promotion (`bump-version.mjs`):** Fixed a multiline regex bug that treated non-empty `[Unreleased]` sections as empty and injected duplicate headings with raw commit subjects.
+
+## [0.2.5] - 2026-12-19
 
 ### Added
 - **Auto-Provisioned Agent Instructions (`GEMINI.md`):** Installing/updating `veron-bridge` or provisioning Agent Control MCP now optionally writes/updates marker-fenced instruction sections (`<!-- veron:bridge:begin -->` / `<!-- veron:mcp:begin -->`) inside `~/.gemini/config/GEMINI.md` on the dev server (with `.bak` backup, preserving user rules, and clean removal when disconnecting MCP).
 
 ## [0.2.4] - 2026-12-19
-
-### Added
-- feat(control): add Agent PC Control, managed CDP browser proxy, and SSH MCP setup
 
 ### Added
 - **Agent PC Control & Managed Browser CDP:** Native Windows screen capture (`image/jpeg` with per-thread DPI awareness and `X-Veron-*` coordinate metadata), monitor/window listing, `SendInput` automation (Unicode typing, scancode hotkeys with hold durations, normalized/capture/screen coordinates), global `RegisterHotKey` kill-switch with stuck-key release, capped JSONL audit log, and isolated Chromium/Edge CDP proxy (`/api/control/*`, `/ws/control/cdp/*`) with automatic browser detection and Firefox-only warning.
