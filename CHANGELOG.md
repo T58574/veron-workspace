@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-19
+
+### Added
+- feat(control): add Agent PC Control, managed CDP browser proxy, and SSH MCP setup
+
 ### Added
 - **Agent PC Control & Managed Browser CDP:** Native Windows screen capture (`image/jpeg` with per-thread DPI awareness and `X-Veron-*` coordinate metadata), monitor/window listing, `SendInput` automation (Unicode typing, scancode hotkeys with hold durations, normalized/capture/screen coordinates), global `RegisterHotKey` kill-switch with stuck-key release, capped JSONL audit log, and isolated Chromium/Edge CDP proxy (`/api/control/*`, `/ws/control/cdp/*`) with automatic browser detection and Firefox-only warning.
 - **One-Click Remote MCP Provisioning:** Added Settings -> Agent Control tab with `GET /api/servers/{id}/control/status` and `POST /api/servers/{id}/control/provision` to safely merge `veron-pc` and `veron-browser` (`veron-bridge mcp` / `veron-bridge playwright-mcp`) into `~/.gemini/config/mcp_config.json` over SSH without storing tokens.
