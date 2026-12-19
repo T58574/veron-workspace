@@ -60,3 +60,7 @@ Architectural concepts (`module`, `interface`, `depth`, `seam`, `adapter`, `leve
 **Session token** — A bearer authentication secret guarding API endpoints and WebSockets; generated on startup, injected into desktop window memory (`window.__VERON_TOKEN__`), and persisted in `<data_dir>/session.token` with owner-only permissions.
 
 **Local FS confinement** — Security boundary rule: `/api/fs/*` serves only paths located within `$HOME` and configured workspace roots. Remote SSH browsing is not constrained by local confinement.
+
+**Agent Control** — Opt-in PC automation subsystem (`off` / `observe` / `full`) exposing DPI-aware JPEG screen capture, window listing/focus, Win32 `SendInput` automation, a global kill-switch hotkey, and a capped JSONL audit log (`<data_dir>/logs/control_audit.jsonl`).
+
+**Managed Agent Browser** — Dedicated Chromium-family browser instance launched from `<data_dir>/agent-browser/profile` with loopback-only CDP proxied behind Veron authentication and kill-switch abort (`/api/control/cdp/*`, `/ws/control/cdp/*`).

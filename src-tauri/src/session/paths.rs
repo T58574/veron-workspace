@@ -156,6 +156,16 @@ impl VeronPaths {
         self.root.join("logs")
     }
 
+    /// JSONL audit log for agent PC control actions.
+    pub fn control_audit_file(&self) -> PathBuf {
+        self.logs_dir().join("control_audit.jsonl")
+    }
+
+    /// Isolated user-data directory for the managed Chromium/Edge agent browser.
+    pub fn agent_browser_dir(&self) -> PathBuf {
+        self.root.join("agent-browser")
+    }
+
     /// Downloaded update installers / binaries staging directory.
     pub fn updates_dir(&self) -> PathBuf {
         self.root.join("updates")

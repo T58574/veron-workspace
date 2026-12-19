@@ -145,3 +145,26 @@ Non-loopback clients receive `403 Forbidden` unless LAN sharing is enabled (`--l
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/agy/theme/sync` | Writes the active Veron palette to `~/.gemini/antigravity-cli/themes/veron.json` locally and per SSH user (`0600` settings update when `set_active_scheme: true`). |
+
+## Agent PC Control & Managed Browser CDP
+
+All endpoints require the standard bearer token and `lan_guard`. Capabilities stay off by default until enabled in Settings (`control_mode`: `off`, `observe`, `full`).
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/control/status` | Returns control mode, active capability flags, hotkey status, recent capture metadata, and managed browser discovery/runtime state. |
+| `POST` | `/api/control/settings` | Updates mode, per-capability toggles, global kill-switch hotkey, screenshot tuning, and optional browser path/port. |
+| `POST` | `/api/control/panic` | Immediately disables all control capabilities, drops active CDP WebSockets, and releases held modifier keys and mouse buttons. |
+| `GET` / `DELETE` | `/api/control/audit` | Reads or clears the JSONL control audit tail (`<data_dir>/logs/control_audit.jsonl`, never stores screenshot bytes or typed text). |
+| `GET` | `/api/control/monitors` | Lists connected monitors with virtual-desktop coordinates and DPI scale factors (Windows). |
+| `GET` | `/api/control/screenshot` | Captures a JPEG screenshot (`monitor_id`, `window_only`, `max_width`, `quality`, `format=jpeg\|json`) with `X-Veron-*` dimension and origin headers. |
+| `GET` | `/api/control/windows` | Lists visible top-level windows with `hwnd`, title, process name, bounds, and focus state (Windows). |
+| `POST` | `/api/control/windows/focus` | Restores and focuses the requested `hwnd` (requires `full` mode + input toggle). |
+| `POST` | `/api/control/input` | Dispatches `move`, `click`, `drag`, `scroll`, `type` (Unicode), `key` (scancode + optional `hold_ms`), or `release_all` (always allowed). |
+| `GET` | `/api/control/browser/status` | Lists detected Chromium browsers (`firefox_found` flag when only Firefox exists) and managed browser state. |
+| `POST` | `/api/control/browser/start` | Launches the isolated agent browser profile (`<data_dir>/agent-browser/profile`) with loopback-only CDP. |
+| `POST` | `/api/control/browser/stop` | Stops the managed agent browser process. |
+| `ANY` | `/api/control/cdp/{*path}` | Authenticated HTTP proxy to the managed browser CDP endpoints (`json/*`), rewriting `webSocketDebuggerUrl` to `/ws/control/cdp/...`. |
+| `GET` | `/ws/control/cdp/{*path}` | Authenticated WebSocket relay to the managed browser CDP socket; terminates immediately on kill-switch. |
+| `GET` | `/api/servers/{id}/control/status` | Probes `veron-bridge` MCP support, Node.js/npm, `@playwright/mcp`, and `~/.gemini/config/mcp_config.json` on the remote SSH server. |
+| `POST` | `/api/servers/{id}/control/provision` | Atomically merges `veron-pc` and `veron-browser` into `~/.gemini/config/mcp_config.json` (with `.bak` backup) and optionally pre-installs pinned `@playwright/mcp`. |

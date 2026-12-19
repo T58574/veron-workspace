@@ -8,3 +8,4 @@ export * from './api/configs';
 export * from './api/browser';
 export * from './api/updater';
 export * from './api/agy';
+export * from './api/control';

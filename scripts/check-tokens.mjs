@@ -234,7 +234,7 @@ for (const file of walk(SRC)) {
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/['"]veron-[\w-]+['"]/g, ' ')
     .replace(/'veron-[\w-]+'/g, ' ')
-    .replace(/\bveron-(?:bridge|mind)\/?/g, ' ');
+    .replace(/\bveron-(?:bridge|mind|pc|browser)\/?/g, ' ');
 
   for (const match of content.matchAll(TOKEN_PATTERN)) {
     const token = match[0].replace(/[.,;:'"`]+$/, '');

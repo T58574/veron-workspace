@@ -7,6 +7,7 @@ import {
   Keyboard,
   Compass,
   Send,
+  MousePointerClick,
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
@@ -17,7 +18,8 @@ export type SettingsTabId =
   | 'captures'
   | 'shortcuts'
   | 'browser'
-  | 'bridge';
+  | 'bridge'
+  | 'control';
 
 interface SettingsNavProps {
   activeTab: SettingsTabId;
@@ -81,6 +83,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       label: t.settings.nav.bridge,
       icon: <Send className="w-4 h-4" />,
       keywords: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'groq', 'mind'],
+    },
+    {
+      id: 'control',
+      label: t.settings.nav.control,
+      icon: <MousePointerClick className="w-4 h-4" />,
+      keywords: ['control', 'управление', 'pc', 'пк', 'agent', 'агент', 'mcp', 'playwright', 'cdp', 'screen', 'экран', 'click', 'клик', 'mouse', 'мышь', 'chrome', 'chromium', 'firefox'],
     },
   ];
 

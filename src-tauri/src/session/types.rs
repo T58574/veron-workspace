@@ -161,6 +161,22 @@ pub fn default_capture_ttl_hours() -> u64 {
     24
 }
 
+pub fn default_control_mode() -> String {
+    "off".to_string()
+}
+
+pub fn default_control_kill_hotkey() -> Option<String> {
+    Some("Ctrl+Shift+Pause".to_string())
+}
+
+pub fn default_control_screenshot_max_width() -> u32 {
+    1600
+}
+
+pub fn default_control_screenshot_quality() -> u8 {
+    80
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VeronSettings {
     #[serde(default)]
@@ -188,6 +204,33 @@ pub struct VeronSettings {
     /// Automatically check GitHub Releases for new Veron versions.
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    /// Agent PC control master mode: "off", "observe", or "full".
+    #[serde(default = "default_control_mode")]
+    pub control_mode: String,
+    /// Allow screenshot capture and monitor enumeration when control_mode != "off".
+    #[serde(default)]
+    pub control_screen_enabled: bool,
+    /// Allow mouse/keyboard input and window focus when control_mode == "full".
+    #[serde(default)]
+    pub control_input_enabled: bool,
+    /// Allow launching and proxying CDP for the dedicated agent browser when control_mode != "off".
+    #[serde(default)]
+    pub control_browser_enabled: bool,
+    /// Global emergency kill-switch hotkey (e.g. "Ctrl+Shift+Pause").
+    #[serde(default = "default_control_kill_hotkey")]
+    pub control_kill_hotkey: Option<String>,
+    /// Optional explicit executable path for a Chromium-based browser.
+    #[serde(default)]
+    pub control_browser_path: Option<String>,
+    /// Optional fixed local loopback CDP port for the managed browser (None = ephemeral).
+    #[serde(default)]
+    pub control_browser_cdp_port: Option<u16>,
+    /// Maximum width in pixels for control screenshots (640..=3840).
+    #[serde(default = "default_control_screenshot_max_width")]
+    pub control_screenshot_max_width: u32,
+    /// JPEG quality for control screenshots (30..=95).
+    #[serde(default = "default_control_screenshot_quality")]
+    pub control_screenshot_quality: u8,
 }
 
 impl Default for VeronSettings {
@@ -203,6 +246,15 @@ impl Default for VeronSettings {
             daemon_mode_enabled: true,
             restore_sessions_on_startup: true,
             auto_check_updates: true,
+            control_mode: default_control_mode(),
+            control_screen_enabled: false,
+            control_input_enabled: false,
+            control_browser_enabled: false,
+            control_kill_hotkey: default_control_kill_hotkey(),
+            control_browser_path: None,
+            control_browser_cdp_port: None,
+            control_screenshot_max_width: default_control_screenshot_max_width(),
+            control_screenshot_quality: default_control_screenshot_quality(),
         }
     }
 }

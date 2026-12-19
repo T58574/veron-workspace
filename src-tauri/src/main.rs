@@ -4,6 +4,7 @@ mod browser;
 mod browser_bridge;
 mod captures;
 mod clipboard;
+mod control;
 mod crypto;
 mod fs_policy;
 mod logging;
@@ -526,6 +527,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tunnel_for_ctrlc = tunnel_supervisor.clone();
     let tunnel_for_events = tunnel_supervisor.clone();
 
+    let control_manager = control::ControlManager::new(session_manager.clone());
+    control_manager.start_hotkey_listener();
+    let control_for_server = control_manager.clone();
+    let control_for_sig = control_manager.clone();
+    let control_for_ctrlc = control_manager.clone();
+
     let updater_manager = Arc::new(updater::UpdaterManager::new(veron_paths.updates_dir()));
     let updater_for_server = updater_manager.clone();
 
@@ -710,6 +717,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 bind_addr: host,
                 lan_shutdown: Arc::new(parking_lot::Mutex::new(None)),
                 tunnel_supervisor: tunnel_for_server.clone(),
+                control: control_for_server.clone(),
                 updater: updater_for_server,
                 daemon_mode: server_only,
                 shutdown_tx: shutdown_tx_for_server,
@@ -794,11 +802,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match bind_rx.recv_timeout(std::time::Duration::from_secs(10)) {
         Ok(Ok(())) => {}
         Ok(Err(msg)) => {
+            control_manager.shutdown();
             tunnel_supervisor.shutdown();
             session_manager.close_all();
             return Err(msg.into());
         }
         Err(_) => {
+            control_manager.shutdown();
             tunnel_supervisor.shutdown();
             session_manager.close_all();
             return Err(format!("Timed out waiting for Veron HTTP server on port {}", port).into());
@@ -832,6 +842,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             let _ = session_manager_for_sig.save_session_snapshot();
+            control_for_sig.shutdown();
             tunnel_for_sig.shutdown();
             session_manager_for_sig.close_all();
             std::process::exit(0);
@@ -849,6 +860,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rt.block_on(async {
                 if tokio::signal::ctrl_c().await.is_ok() {
                     let _ = session_manager_for_ctrlc.save_session_snapshot();
+                    control_for_ctrlc.shutdown();
                     tunnel_for_ctrlc.shutdown();
                     session_manager_for_ctrlc.close_all();
                     std::process::exit(0);

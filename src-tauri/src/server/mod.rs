@@ -47,6 +47,7 @@ pub struct AppState {
     /// Shutdown handle for dynamically spawned LAN listeners (when started on loopback).
     pub lan_shutdown: Arc<parking_lot::Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     pub tunnel_supervisor: Arc<crate::reverse_tunnel::ReverseTunnelSupervisor>,
+    pub control: Arc<crate::control::ControlManager>,
     pub updater: Arc<crate::updater::UpdaterManager>,
     pub daemon_mode: bool,
     pub shutdown_tx: Arc<tokio::sync::watch::Sender<bool>>,
@@ -102,6 +103,7 @@ impl AppState {
     #[cfg(test)]
     pub fn for_test_with_token(manager: Arc<SessionManager>, token: &str) -> Self {
         let updates_dir = manager.paths().updates_dir();
+        let control = crate::control::ControlManager::new(manager.clone());
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let (gui_bridge_tx, _) = tokio::sync::broadcast::channel(64);
         Self {
@@ -114,6 +116,7 @@ impl AppState {
             bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             lan_shutdown: Arc::new(parking_lot::Mutex::new(None)),
             tunnel_supervisor: crate::reverse_tunnel::ReverseTunnelSupervisor::new(),
+            control,
             updater: Arc::new(crate::updater::UpdaterManager::new(updates_dir)),
             daemon_mode: false,
             shutdown_tx: Arc::new(shutdown_tx),
@@ -612,6 +615,72 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/agy/theme/sync",
             post(handlers::agy::sync_agy_theme_handler),
+        )
+        // Agent PC Control & managed Chromium CDP routes
+        .route(
+            "/api/control/status",
+            get(handlers::control::get_control_status_handler),
+        )
+        .route(
+            "/api/control/settings",
+            post(handlers::control::update_control_settings_handler),
+        )
+        .route(
+            "/api/control/panic",
+            post(handlers::control::panic_control_handler),
+        )
+        .route(
+            "/api/control/audit",
+            get(handlers::control::get_control_audit_handler)
+                .delete(handlers::control::clear_control_audit_handler),
+        )
+        .route(
+            "/api/control/monitors",
+            get(handlers::control::get_monitors_handler),
+        )
+        .route(
+            "/api/control/screenshot",
+            get(handlers::control::get_screenshot_handler),
+        )
+        .route(
+            "/api/control/windows",
+            get(handlers::control::get_windows_handler),
+        )
+        .route(
+            "/api/control/windows/focus",
+            post(handlers::control::focus_window_handler),
+        )
+        .route(
+            "/api/control/input",
+            post(handlers::control::control_input_handler),
+        )
+        .route(
+            "/api/control/browser/status",
+            get(handlers::control::get_browser_status_handler),
+        )
+        .route(
+            "/api/control/browser/start",
+            post(handlers::control::start_browser_handler),
+        )
+        .route(
+            "/api/control/browser/stop",
+            post(handlers::control::stop_browser_handler),
+        )
+        .route(
+            "/api/control/cdp/{*path}",
+            any(handlers::control::cdp_http_proxy_handler),
+        )
+        .route(
+            "/ws/control/cdp/{*path}",
+            get(handlers::control::cdp_ws_proxy_handler),
+        )
+        .route(
+            "/api/servers/{id}/control/status",
+            get(handlers::control::get_server_control_status_handler),
+        )
+        .route(
+            "/api/servers/{id}/control/provision",
+            post(handlers::control::provision_server_control_handler),
         )
         // WebSocket terminal multiplexer route
         .route(

@@ -7,6 +7,7 @@ import { CapturesSection } from './sections/CapturesSection';
 import { ShortcutsSection } from './sections/ShortcutsSection';
 import { BrowserSection } from './sections/BrowserSection';
 import { BridgeSection } from './sections/BridgeSection';
+import { ControlSection } from './sections/ControlSection';
 import { CapturesInfo, CapturePathFormat, SystemInfo, VeronSettings } from '../../types';
 import { VeronTheme, ThemeSettings, SavedCustomTheme } from '../../services/theme';
 import { PREFERENCE_KEYS, readString, writeString } from '../../services/preferences';
@@ -54,6 +55,7 @@ const VALID_TABS = new Set<SettingsTabId>([
   'shortcuts',
   'browser',
   'bridge',
+  'control',
 ]);
 
 const SEARCH_KEYWORD_MAP: { tab: SettingsTabId; terms: string[] }[] = [
@@ -64,6 +66,7 @@ const SEARCH_KEYWORD_MAP: { tab: SettingsTabId; terms: string[] }[] = [
   { tab: 'shortcuts', terms: ['short', 'key', 'клавиш', 'горяч', 'alt', 'ctrl'] },
   { tab: 'browser', terms: ['browser', 'браузер', 'url', 'ссылк', 'веб', 'web', 'socks', 'proxy', 'прокси', 'cookie', 'кэш'] },
   { tab: 'bridge', terms: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'groq', 'mind'] },
+  { tab: 'control', terms: ['control', 'управлен', 'mcp', 'playwright', 'cdp', 'клик', 'мышь', 'agent', 'агент'] },
 ];
 
 const SectionHeader: React.FC<{ title: string; subtitle?: string }> = ({ title, subtitle }) => (
@@ -263,6 +266,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onOpenConfigs={onOpenConfigs}
                   onToast={onToast}
                 />
+              </div>
+            )}
+
+            {activeTab === 'control' && (
+              <div className="space-y-6">
+                <SectionHeader title={t.settings.control.title} subtitle={t.settings.control.subtitle} />
+                <ControlSection onToast={onToast} />
               </div>
             )}
             </div>

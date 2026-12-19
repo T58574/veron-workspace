@@ -81,6 +81,15 @@ export interface VeronSettings {
   daemon_mode_enabled?: boolean;
   restore_sessions_on_startup?: boolean;
   auto_check_updates?: boolean;
+  control_mode?: 'off' | 'observe' | 'full';
+  control_screen_enabled?: boolean;
+  control_input_enabled?: boolean;
+  control_browser_enabled?: boolean;
+  control_kill_hotkey?: string | null;
+  control_browser_path?: string | null;
+  control_browser_cdp_port?: number | null;
+  control_screenshot_max_width?: number;
+  control_screenshot_quality?: number;
 }
 
 export interface CaptureDailyStat {
