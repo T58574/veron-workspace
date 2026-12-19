@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-19
+
+### Added
+- feat(agent-docs): auto-provision veron-bridge and MCP rules in GEMINI.md
+
 ### Added
 - **Auto-Provisioned Agent Instructions (`GEMINI.md`):** Installing/updating `veron-bridge` or provisioning Agent Control MCP now optionally writes/updates marker-fenced instruction sections (`<!-- veron:bridge:begin -->` / `<!-- veron:mcp:begin -->`) inside `~/.gemini/config/GEMINI.md` on the dev server (with `.bak` backup, preserving user rules, and clean removal when disconnecting MCP).
 
