@@ -193,6 +193,7 @@ export interface InstallBridgePayload {
   start_service?: boolean;
   pin_configs?: boolean;
   force_download?: boolean;
+  install_agent_instructions?: boolean;
 }
 
 export interface InstallBridgeResponse {
@@ -204,6 +205,7 @@ export interface InstallBridgeResponse {
   env_path: string;
   service_path: string;
   pinned_config_id: string | null;
+  agent_instructions_path?: string | null;
   message: string;
 }
 

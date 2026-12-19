@@ -96,6 +96,7 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
   const [botLang, setBotLang] = useState<'en' | 'ru'>(language === 'ru' ? 'ru' : 'en');
   const [telegramTopicsEnabled, setTelegramTopicsEnabled] = useState(false);
   const [pinEnv, setPinEnv] = useState(true);
+  const [installInstructions, setInstallInstructions] = useState(true);
   const [forceDownload, setForceDownload] = useState(false);
 
   // Action state
@@ -254,6 +255,7 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
         telegram_topics_enabled: telegramTopicsEnabled,
         start_service: true,
         pin_configs: pinEnv,
+        install_agent_instructions: installInstructions,
         force_download: forceDownload || undefined,
       });
       setActionMessage(res.message);
@@ -707,6 +709,16 @@ export const BridgeSection: React.FC<BridgeSectionProps> = ({
                       className="accent-accent"
                     />
                     <span>{bt.pinEnvLabel}</span>
+                  </label>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-xs text-veron-muted hover:text-veron-text transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={installInstructions}
+                      onChange={(e) => setInstallInstructions(e.target.checked)}
+                      className="accent-accent"
+                    />
+                    <span>{bt.installInstructionsLabel}</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer text-xs text-veron-muted hover:text-veron-text transition-colors">

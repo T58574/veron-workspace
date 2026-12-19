@@ -166,5 +166,5 @@ All endpoints require the standard bearer token and `lan_guard`. Capabilities st
 | `POST` | `/api/control/browser/stop` | Stops the managed agent browser process. |
 | `ANY` | `/api/control/cdp/{*path}` | Authenticated HTTP proxy to the managed browser CDP endpoints (`json/*`), rewriting `webSocketDebuggerUrl` to `/ws/control/cdp/...`. |
 | `GET` | `/ws/control/cdp/{*path}` | Authenticated WebSocket relay to the managed browser CDP socket; terminates immediately on kill-switch. |
-| `GET` | `/api/servers/{id}/control/status` | Probes `veron-bridge` MCP support, Node.js/npm, `@playwright/mcp`, and `~/.gemini/config/mcp_config.json` on the remote SSH server. |
-| `POST` | `/api/servers/{id}/control/provision` | Atomically merges `veron-pc` and `veron-browser` into `~/.gemini/config/mcp_config.json` (with `.bak` backup) and optionally pre-installs pinned `@playwright/mcp`. |
+| `GET` | `/api/servers/{id}/control/status` | Probes `veron-bridge` MCP support, Node.js/npm, `@playwright/mcp`, `~/.gemini/config/mcp_config.json`, and the `veron:mcp` block in `~/.gemini/config/GEMINI.md`. |
+| `POST` | `/api/servers/{id}/control/provision` | Atomically merges `veron-pc` and `veron-browser` into `~/.gemini/config/mcp_config.json` (with `.bak` backup), optionally pre-installs pinned `@playwright/mcp`, and syncs the marked `veron:mcp` section in `~/.gemini/config/GEMINI.md` (`install_agent_instructions`, default `true`). |

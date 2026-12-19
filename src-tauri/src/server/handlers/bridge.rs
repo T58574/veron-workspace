@@ -1,4 +1,6 @@
-use crate::remote_exec::run_remote_python;
+use crate::remote_exec::{
+    bridge_instructions_block, run_remote_python, sync_remote_gemini_md_block,
+};
 use crate::server::{AppState, VeronError};
 use crate::session::paths::VeronPaths;
 use crate::session::{NamedConfig, RemoteServer};
@@ -91,6 +93,8 @@ pub struct InstallBridgePayload {
     pub pin_configs: Option<bool>,
     #[serde(default)]
     pub force_download: Option<bool>,
+    #[serde(default)]
+    pub install_agent_instructions: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +107,8 @@ pub struct InstallBridgeResponse {
     pub env_path: String,
     pub service_path: String,
     pub pinned_config_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_instructions_path: Option<String>,
     pub message: String,
 }
 
@@ -981,6 +987,7 @@ pub async fn install_server_bridge_handler(
     let p = payload.unwrap_or_default();
     let pin_configs = p.pin_configs.unwrap_or(true);
     let force_download = p.force_download.unwrap_or(false);
+    let install_instructions = p.install_agent_instructions.unwrap_or(true);
 
     let bundle = load_bridge_bundle(state.manager.paths(), force_download).await?;
     let binary_source = bundle.source.to_string();
@@ -990,6 +997,27 @@ pub async fn install_server_bridge_handler(
         tokio::task::spawn_blocking(move || deploy_remote_bridge(&server_clone, &bundle, &p))
             .await
             .map_err(|e| VeronError::internal(e.to_string()))??;
+
+    let agent_instructions_path = if install_instructions {
+        let srv_docs = server.clone();
+        match tokio::task::spawn_blocking(move || {
+            sync_remote_gemini_md_block(&srv_docs, "bridge", Some(bridge_instructions_block()))
+        })
+        .await
+        {
+            Ok(Ok(path)) => Some(path),
+            Ok(Err(err)) => {
+                tracing::warn!(server = %server.name, error = %err, "Failed to update remote GEMINI.md bridge block");
+                None
+            }
+            Err(err) => {
+                tracing::warn!(server = %server.name, error = %err, "GEMINI.md sync task failed");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let mut pinned_config_id: Option<String> = None;
     if pin_configs {
@@ -1037,6 +1065,7 @@ pub async fn install_server_bridge_handler(
             .unwrap_or("~/.config/systemd/user/veron-bridge.service")
             .to_string(),
         pinned_config_id,
+        agent_instructions_path,
         message: format!(
             "Installed {} (service: {})",
             version.as_deref().unwrap_or("veron-bridge"),

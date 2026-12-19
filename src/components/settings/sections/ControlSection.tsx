@@ -78,6 +78,7 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
   const [includePc, setIncludePc] = useState(true);
   const [includeBrowser, setIncludeBrowser] = useState(true);
   const [installPlaywright, setInstallPlaywright] = useState(true);
+  const [installInstructions, setInstallInstructions] = useState(true);
 
   const effectiveServerId =
     (selectedServerId && servers.some((s) => s.id === selectedServerId) ? selectedServerId : '') ||
@@ -196,6 +197,7 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
         enable_pc: includePc,
         enable_browser: includeBrowser,
         install_playwright: installPlaywright,
+        install_agent_instructions: installInstructions,
         remove,
       });
       onToast?.(res.playwright_message ? `${res.message} (${res.playwright_message})` : (remove ? ct.removedToast : ct.provisionDoneToast));
@@ -625,6 +627,13 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
                     remoteStatus.veron_browser_configured ? ct.statusOk : ct.statusMissing
                   )}
                 </div>
+                <div className="rounded-xl bg-veron-elevated border border-veron-borderSubtle p-2.5 flex items-center justify-between gap-2">
+                  <span className="text-veron-muted">{ct.remoteGeminiMd}</span>
+                  {renderBadge(
+                    Boolean(remoteStatus.gemini_md_configured),
+                    remoteStatus.gemini_md_configured ? ct.statusOk : ct.statusMissing
+                  )}
+                </div>
               </div>
             )}
 
@@ -655,6 +664,14 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
                 <span className={!includeBrowser ? 'text-veron-faint' : ''}>
                   {ct.optInstallPlaywright}
                 </span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={installInstructions}
+                  onChange={(e) => setInstallInstructions(e.target.checked)}
+                />
+                <span>{ct.optInstallInstructions}</span>
               </label>
             </div>
 

@@ -382,6 +382,7 @@ export interface Translations {
       configuredBadge: string;
       keepExistingHint: string;
       pinEnvLabel: string;
+      installInstructionsLabel: string;
       forceDownloadLabel: string;
       installBtn: string;
       updateBtn: string;
@@ -458,12 +459,14 @@ export interface Translations {
       remotePlaywright: string;
       remoteMcpPc: string;
       remoteMcpBrowser: string;
+      remoteGeminiMd: string;
       statusOk: string;
       statusMissing: string;
       statusOld: string;
       optIncludePc: string;
       optIncludeBrowser: string;
       optInstallPlaywright: string;
+      optInstallInstructions: string;
       provisionBtn: string;
       provisioning: string;
       removeMcpBtn: string;

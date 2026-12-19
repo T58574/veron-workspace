@@ -11,7 +11,9 @@ use crate::control::input::{
 };
 use crate::control::screen::{capture_screen, list_monitors};
 use crate::control::ControlMode;
-use crate::remote_exec::{b64_literal, run_remote_python};
+use crate::remote_exec::{
+    b64_literal, mcp_instructions_block, run_remote_python, sync_remote_gemini_md_block,
+};
 use crate::server::{AppState, VeronError};
 use crate::session::RemoteServer;
 use axum::{
@@ -163,6 +165,8 @@ pub struct RemoteControlStatusResponse {
     pub mcp_config_error: Option<String>,
     pub veron_pc_configured: bool,
     pub veron_browser_configured: bool,
+    #[serde(default)]
+    pub gemini_md_configured: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -173,6 +177,8 @@ pub struct ProvisionControlPayload {
     pub enable_browser: bool,
     #[serde(default = "default_true")]
     pub install_playwright: bool,
+    #[serde(default = "default_true")]
+    pub install_agent_instructions: bool,
     #[serde(default)]
     pub remove: bool,
 }
@@ -190,6 +196,8 @@ pub struct ProvisionControlResponse {
     pub playwright_installed: bool,
     pub playwright_message: Option<String>,
     pub backup_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_instructions_path: Option<String>,
     pub message: String,
 }
 
@@ -812,6 +820,14 @@ if cfg_exists:
                 veron_browser = 'veron-browser' in servers
     except Exception as e:
         cfg_error = str(e)
+gemini_md_path = os.path.join(home, '.gemini', 'config', 'GEMINI.md')
+gemini_md_configured = False
+if os.path.isfile(gemini_md_path):
+    try:
+        md_raw = open(gemini_md_path, 'r', encoding='utf-8').read()
+        gemini_md_configured = '<!-- veron:mcp:begin -->' in md_raw
+    except Exception:
+        pass
 print(json.dumps({{
     'server_id': __import__('base64').b64decode({srv_id}).decode('utf-8'),
     'bridge_installed': bridge_path is not None,
@@ -826,6 +842,7 @@ print(json.dumps({{
     'mcp_config_error': cfg_error,
     'veron_pc_configured': veron_pc,
     'veron_browser_configured': veron_browser,
+    'gemini_md_configured': gemini_md_configured,
 }}))
 "#,
         pw_ver = b64_literal(&pw_ver),
@@ -857,6 +874,7 @@ pub async fn provision_server_control_handler(
     Json(payload): Json<ProvisionControlPayload>,
 ) -> Result<impl IntoResponse, VeronError> {
     let server = find_server(&state, &id)?;
+    let server_for_docs = server.clone();
     let enable_pc = if payload.enable_pc { "1" } else { "0" };
     let enable_browser = if payload.enable_browser { "1" } else { "0" };
     let install_pw = if payload.install_playwright { "1" } else { "0" };
@@ -1003,8 +1021,34 @@ print(json.dumps({{
         return Err(VeronError::bad_request(err));
     }
 
-    let resp: ProvisionControlResponse = serde_json::from_value(val)
+    let mut resp: ProvisionControlResponse = serde_json::from_value(val)
         .map_err(|e| VeronError::bad_gateway(format!("Malformed provision JSON: {}", e)))?;
+
+    if payload.install_agent_instructions || payload.remove {
+        let block =
+            if payload.remove || (!resp.veron_pc_configured && !resp.veron_browser_configured) {
+                None
+            } else {
+                Some(mcp_instructions_block(
+                    resp.veron_pc_configured,
+                    resp.veron_browser_configured,
+                ))
+            };
+        match tokio::task::spawn_blocking(move || {
+            sync_remote_gemini_md_block(&server_for_docs, "mcp", block.as_deref())
+        })
+        .await
+        {
+            Ok(Ok(path)) => resp.agent_instructions_path = Some(path),
+            Ok(Err(err)) => {
+                tracing::warn!(server = %id, error = %err, "Failed to update remote GEMINI.md MCP block");
+            }
+            Err(err) => {
+                tracing::warn!(server = %id, error = %err, "GEMINI.md sync task failed");
+            }
+        }
+    }
+
     state.control.record_audit(
         "mcp_provision",
         true,

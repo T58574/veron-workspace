@@ -92,12 +92,14 @@ export interface RemoteControlStatusResponse {
   mcp_config_error: string | null;
   veron_pc_configured: boolean;
   veron_browser_configured: boolean;
+  gemini_md_configured?: boolean;
 }
 
 export interface ProvisionControlPayload {
   enable_pc?: boolean;
   enable_browser?: boolean;
   install_playwright?: boolean;
+  install_agent_instructions?: boolean;
   remove?: boolean;
 }
 
@@ -109,6 +111,7 @@ export interface ProvisionControlResponse {
   playwright_installed: boolean;
   playwright_message: string | null;
   backup_path: string | null;
+  agent_instructions_path?: string | null;
   message: string;
 }
 

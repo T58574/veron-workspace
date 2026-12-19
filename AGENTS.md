@@ -45,13 +45,17 @@ Veron exposes a loopback-only HTTP + WebSocket API on `http://127.0.0.1:4567` (c
 
 1. **Authenticate** with the per-session bearer token:
    - Local desktop: read `<data_dir>/session.token` (`%LOCALAPPDATA%\Veron\data\session.token` on Windows).
-   - Remote VPS over Veron's reverse SSH tunnel (`-R 127.0.0.1:4567:127.0.0.1:4567`): read `~/.veron/token`.
+   - Remote VPS over Veron's reverse SSH tunnel (`-R 127.0.0.1:<port>:127.0.0.1:<local_port>`): read `~/.veron/token` and the active port from `~/.veron/tunnel_port` (fallback `4567`).
    - Send `Authorization: Bearer <TOKEN>` (or `X-Veron-Token: <TOKEN>`).
 2. **One-shot command execution on the user's Windows PC:**
    Use `POST /api/exec` (see [docs/EXEC_API.md](docs/EXEC_API.md)) or `veron-bridge pc-exec "<PowerShell>"` when `veron-bridge` is installed.
-3. **Full HTTP & WebSocket API:**
-   See [docs/API.md](docs/API.md) for sessions, workspaces, captures, file transfers, settings, and updater endpoints.
-4. **Detached daemon lifecycle:**
+3. **Agent PC Control & Browser MCP (`veron-pc` / `veron-browser`):**
+   - From **Settings → Agent Control**, Veron provisions `veron-pc` (`veron-bridge mcp`) and `veron-browser` (`veron-bridge playwright-mcp`) into `~/.gemini/config/mcp_config.json` on the dev VPS and optionally writes marked guidance into `~/.gemini/config/GEMINI.md` (`<!-- veron:mcp:begin -->`).
+   - Prefer `veron-browser` accessibility snapshots (`browser_snapshot`) over screenshots for web automation; use `pc_screenshot` + `coord_space: "capture"` for native desktop apps and `pc_type` for Unicode text.
+   - If a control endpoint returns `403` (disabled toggle or global kill-switch), stop and ask the user to re-enable it rather than bypassing via `pc_exec`.
+4. **Full HTTP & WebSocket API:**
+   See [docs/API.md](docs/API.md) for sessions, workspaces, captures, file transfers, settings, Agent Control, CDP proxy, and updater endpoints.
+5. **Detached daemon lifecycle:**
    By default (`daemon_mode_enabled: true`), the backend runs as `veron.exe --daemon` and survives closing or restarting the desktop GUI window. Use `POST /api/system/shutdown` only when you intentionally want to snapshot sessions and stop the daemon.
 
 ---
