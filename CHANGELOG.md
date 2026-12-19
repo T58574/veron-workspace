@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-19
+
 ### Added
 - **VirusTotal Release Scanning:** Release workflows now look up and upload downloadable binaries (`.exe`, `.zip`, `.tar.gz`) to VirusTotal API v3 when `VIRUSTOTAL_API_KEY` is configured, pacing requests for the free tier and never blocking releases on API outages or rate limits.
 - **Structured Release Notes:** Replaced bare compare-link GitHub Release notes with categorized changelog sections, full commit descriptions, download sizes, SHA-256 verification tables, VirusTotal report links, and a populated `latest.json` summary for the in-app updater.

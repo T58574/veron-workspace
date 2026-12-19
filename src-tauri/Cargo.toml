@@ -1,6 +1,6 @@
 [package]
 name = "veron-server"
-version = "0.2.5"
+version = "0.2.6"
 description = "Veron Terminal Multiplexer Core"
 edition = "2021"
 license = "MIT"
