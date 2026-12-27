@@ -4,6 +4,7 @@ pub mod browser;
 pub mod captures;
 pub mod configs;
 pub mod control;
+pub mod control_vision;
 pub mod files;
 pub mod files_archive;
 pub mod files_ssh;

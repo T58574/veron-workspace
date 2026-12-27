@@ -96,6 +96,14 @@ export interface Translations {
     reconnectNow: string;
     rerunRestored: string;
     dismissRestored: string;
+    quotaContextShort: string;
+    quota5hShort: string;
+    quotaWeeklyHint: string;
+    quotaPopoverTitle: string;
+    quotaContextLabel: string;
+    quota5hLabel: string;
+    quotaWeeklyLabel: string;
+    quotaRefresh: string;
   };
   transfer: {
     modalTitle: string;

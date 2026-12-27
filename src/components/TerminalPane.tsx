@@ -8,6 +8,7 @@ import { useI18n } from '../i18n';
 import { IndicatorStatus } from './VeronStatusIndicator';
 import { TerminalEmptySlot } from './terminal/TerminalEmptySlot';
 import { TerminalHeader } from './terminal/TerminalHeader';
+import { TerminalQuotaBar } from './terminal/TerminalQuotaBar';
 import { useTerminalSearch } from './terminal/useTerminalSearch';
 import { useTerminalClipboard } from './terminal/useTerminalClipboard';
 import { useSmoothCursor } from './terminal/useSmoothCursor';
@@ -259,6 +260,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   }
 
   const displayedProcess = activeProcessTitle || session?.active_process || null;
+  const isAgyTelemetryRelevant = Boolean(
+    session.is_alive &&
+      (isAntigravity ||
+        session.server_id ||
+        (displayedProcess && /agy|antigravity|gemini|claude|codex/i.test(displayedProcess)))
+  );
 
   return (
     <div
@@ -386,6 +393,13 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </button>
         )}
       </div>
+
+      {/* Slim Context & Quota Telemetry Scale (weekly limits on hover) */}
+      <TerminalQuotaBar
+        serverId={session.server_id ?? null}
+        enabled={isAgyTelemetryRelevant}
+        isActive={isActive}
+      />
     </div>
   );
 };

@@ -150,8 +150,9 @@ pub fn mcp_instructions_block(enable_pc: bool, enable_browser: bool) -> String {
         "- Connected MCP servers (configured from Veron Settings -> Agent Control):".to_string(),
     ];
     if enable_pc {
-        lines.push("  - `veron-pc` (`veron-bridge mcp`): desktop control over the reverse tunnel (`pc_status`, `pc_monitors`, `pc_screenshot`, `pc_windows`, `pc_focus_window`, `pc_click`, `pc_move`, `pc_drag`, `pc_scroll`, `pc_type`, `pc_key`, `pc_release_all`, `pc_clipboard_get`, `pc_clipboard_set`, `pc_exec`, `pc_browser_status`, `pc_browser_start`, `pc_browser_stop`).".to_string());
-        lines.push("    - Call `pc_screenshot` first and use `coord_space: \"capture\"` so click coordinates match the returned image pixels regardless of DPI scaling or resolution.".to_string());
+        lines.push("  - `veron-pc` (`veron-bridge mcp`): desktop control over the reverse tunnel (`pc_status`, `pc_monitors`, `pc_screenshot`, `pc_windows`, `pc_focus_window`, `pc_window_op`, `pc_launch`, `pc_sense`, `pc_click_mark`, `pc_ui_tree`, `pc_ui_click`, `pc_ui_set`, `pc_ocr`, `pc_ocr_click`, `pc_find_image`, `pc_snap_diff`, `pc_click_and_diff`, `pc_click`, `pc_move`, `pc_drag`, `pc_scroll`, `pc_type`, `pc_key`, `pc_release_all`, `pc_clipboard_get`, `pc_clipboard_set`, `pc_exec`, `pc_browser_status`, `pc_browser_start`, `pc_browser_stop`).".to_string());
+        lines.push("    - Prefer `pc_sense` + `pc_click_mark` (UIA + WinRT OCR + optional Set-of-Mark JPEG) and `pc_launch` / `pc_window_op` over blind coordinate clicking or PowerShell wrappers.".to_string());
+        lines.push("    - When falling back to pixel coordinates, call `pc_screenshot` first and use `coord_space: \"capture\"` so click coordinates match the returned image pixels regardless of DPI scaling.".to_string());
         lines.push("    - Use `pc_type` for Unicode text (handles non-ASCII layouts without clobbering the clipboard) and `pc_key` for scancode hotkeys.".to_string());
     }
     if enable_browser {

@@ -3,7 +3,12 @@
 
 pub mod browser_cdp;
 pub mod input;
+pub mod ocr;
 pub mod screen;
+pub mod sense;
+pub mod uia;
+pub mod vision;
+pub mod window_ops;
 
 use crate::session::SessionManager;
 use chrono::Utc;

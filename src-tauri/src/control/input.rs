@@ -402,17 +402,37 @@ mod win {
     }
 
     pub fn mouse_click(px: i32, py: i32, button: MouseButton, double: bool) -> Result<(), String> {
+        mouse_click_with_mods(px, py, button, double, &[])
+    }
+
+    pub fn mouse_click_with_mods(
+        px: i32,
+        py: i32,
+        button: MouseButton,
+        double: bool,
+        mods: &[String],
+    ) -> Result<(), String> {
+        let parsed_mods: Vec<(u16, bool)> = mods
+            .iter()
+            .filter(|m| !m.trim().is_empty())
+            .map(|m| parse_key_name(m))
+            .collect::<Result<_, _>>()?;
         let _dpi = ThreadDpiGuard::enter();
         let vb = virtual_bounds();
         let (down, up) = button_flags(button);
-        let mut inputs = vec![
-            mouse_move_input(px, py, vb),
-            mouse_flag_input(down, 0),
-            mouse_flag_input(up, 0),
-        ];
+        let mut inputs = Vec::with_capacity(parsed_mods.len() * 2 + if double { 5 } else { 3 });
+        for &(vk, ext) in &parsed_mods {
+            inputs.push(key_scan_input(vk, ext, false));
+        }
+        inputs.push(mouse_move_input(px, py, vb));
+        inputs.push(mouse_flag_input(down, 0));
+        inputs.push(mouse_flag_input(up, 0));
         if double {
             inputs.push(mouse_flag_input(down, 0));
             inputs.push(mouse_flag_input(up, 0));
+        }
+        for &(vk, ext) in parsed_mods.iter().rev() {
+            inputs.push(key_scan_input(vk, ext, true));
         }
         send_inputs(&inputs)
     }
@@ -819,8 +839,8 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    focus_window, list_windows, mouse_click, mouse_drag, mouse_move, mouse_scroll,
-    release_all_inputs, resolve_coords, send_hotkey, spawn_hotkey_thread, type_text,
+    focus_window, list_windows, mouse_click, mouse_click_with_mods, mouse_drag, mouse_move,
+    mouse_scroll, release_all_inputs, resolve_coords, send_hotkey, spawn_hotkey_thread, type_text,
 };
 
 #[cfg(not(windows))]
@@ -840,6 +860,17 @@ pub fn mouse_move(_px: i32, _py: i32) -> Result<(), String> {
 
 #[cfg(not(windows))]
 pub fn mouse_click(_px: i32, _py: i32, _button: MouseButton, _double: bool) -> Result<(), String> {
+    Err("Input automation is currently supported only on Windows".to_string())
+}
+
+#[cfg(not(windows))]
+pub fn mouse_click_with_mods(
+    _px: i32,
+    _py: i32,
+    _button: MouseButton,
+    _double: bool,
+    _mods: &[String],
+) -> Result<(), String> {
     Err("Input automation is currently supported only on Windows".to_string())
 }
 

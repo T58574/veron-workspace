@@ -4,11 +4,17 @@
 use crate::remote_exec::run_remote_python;
 use crate::server::{AppState, VeronError};
 use crate::session::RemoteServer;
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::io::Write;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 const MAX_THEME_JSON_BYTES: usize = 32 * 1024;
 const VERON_THEME_FILE: &str = "veron.json";
@@ -408,6 +414,618 @@ pub async fn sync_agy_theme_handler(
     }))
 }
 
+const CONTEXT_TAIL_BYTES: u64 = 48 * 1024;
+const CONTEXT_CACHE_TTL: Duration = Duration::from_secs(15);
+const CONTEXT_FORCE_COOLDOWN: Duration = Duration::from_secs(5);
+const QUOTA_CACHE_TTL: Duration = Duration::from_secs(180);
+const QUOTA_FORCE_COOLDOWN: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgyUsageBucket {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub window: String,
+    pub remaining_fraction: f64,
+    #[serde(default)]
+    pub reset_time: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgyUsageGroup {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub buckets: Vec<AgyUsageBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgyContextSnapshot {
+    pub used_tokens: u64,
+    pub remaining_tokens: u64,
+    pub max_tokens: u64,
+    pub percent: u8,
+    pub remaining_percent: u8,
+    pub input_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub is_thinking: bool,
+    pub conversation_id: String,
+    pub last_modified_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgyUsageResponse {
+    pub ok: bool,
+    pub groups: Vec<AgyUsageGroup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgyTelemetryResponse {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<AgyContextSnapshot>,
+    pub groups: Vec<AgyUsageGroup>,
+    pub cached_context: bool,
+    pub cached_quota: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ServerTelemetryCache {
+    context: Option<AgyContextSnapshot>,
+    context_fetched_at: Option<Instant>,
+    groups: Vec<AgyUsageGroup>,
+    quota_fetched_at: Option<Instant>,
+}
+
+static TELEMETRY_CACHE: OnceLock<Mutex<HashMap<String, ServerTelemetryCache>>> = OnceLock::new();
+
+fn telemetry_cache() -> &'static Mutex<HashMap<String, ServerTelemetryCache>> {
+    TELEMETRY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn is_cache_fresh(
+    fetched_at: Option<Instant>,
+    ttl: Duration,
+    force: bool,
+    cooldown: Duration,
+) -> bool {
+    let Some(ts) = fetched_at else {
+        return false;
+    };
+    let elapsed = ts.elapsed();
+    if force {
+        elapsed < cooldown
+    } else {
+        elapsed < ttl
+    }
+}
+
+pub fn infer_max_context_tokens(model: Option<&str>) -> u64 {
+    let m = model.unwrap_or("").to_ascii_lowercase();
+    if m.contains("claude") || m.contains("sonnet") || m.contains("opus") || m.contains("haiku") {
+        200_000
+    } else if m.contains("gpt-4o")
+        || m.contains("gpt-4-turbo")
+        || m.contains("o1")
+        || m.contains("o3")
+    {
+        128_000
+    } else {
+        1_000_000
+    }
+}
+
+/// Parses context usage from the tail chunk of `transcript.jsonl`.
+/// Safely skips any truncated leading line produced by seeking from EOF.
+pub fn parse_context_from_jsonl_tail(
+    tail: &str,
+    conversation_id: &str,
+    last_modified_ms: u64,
+) -> Option<AgyContextSnapshot> {
+    let mut last_meaningful_type: Option<&'static str> = None;
+    let mut last_has_content = false;
+    let mut last_input: u64 = 0;
+    let mut last_cache_read: u64 = 0;
+    let mut last_output: u64 = 0;
+    let mut last_model: Option<String> = None;
+    let mut found_usage = false;
+
+    for raw_line in tail.lines().rev() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+
+        let kind = entry.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let source = entry.get("source").and_then(|v| v.as_str()).unwrap_or("");
+
+        if last_meaningful_type.is_none() {
+            if kind == "USER_INPUT" && source == "USER_EXPLICIT" {
+                last_meaningful_type = Some("USER_INPUT");
+                last_has_content = true;
+            } else if kind == "PLANNER_RESPONSE" && source == "MODEL" {
+                let content = entry
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let has_tools = entry
+                    .get("tool_calls")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|a| !a.is_empty());
+                last_meaningful_type = Some(if has_tools && content.is_empty() {
+                    "TOOL_CALL"
+                } else {
+                    "PLANNER_RESPONSE"
+                });
+                last_has_content = !content.is_empty();
+            }
+        }
+
+        if !found_usage {
+            let inp = entry.get("input_tokens").and_then(|v| v.as_u64());
+            let cache = entry.get("cache_read_tokens").and_then(|v| v.as_u64());
+            if inp.is_some() || cache.is_some() {
+                last_input = inp.unwrap_or(0);
+                last_cache_read = cache.unwrap_or(0);
+                last_output = entry
+                    .get("output_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                last_model = entry
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                found_usage = true;
+            }
+        }
+
+        if found_usage && last_meaningful_type.is_some() {
+            break;
+        }
+    }
+
+    if !found_usage {
+        return None;
+    }
+
+    let used_tokens = last_input.saturating_add(last_cache_read);
+    let max_tokens = infer_max_context_tokens(last_model.as_deref());
+    let remaining_tokens = max_tokens.saturating_sub(used_tokens);
+    let percent = ((used_tokens as f64 / max_tokens as f64) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    let remaining_percent = ((remaining_tokens as f64 / max_tokens as f64) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    let is_thinking = matches!(last_meaningful_type, Some("USER_INPUT" | "TOOL_CALL"))
+        || (last_meaningful_type == Some("PLANNER_RESPONSE") && !last_has_content);
+
+    Some(AgyContextSnapshot {
+        used_tokens,
+        remaining_tokens,
+        max_tokens,
+        percent,
+        remaining_percent,
+        input_tokens: last_input,
+        cache_read_tokens: last_cache_read,
+        output_tokens: last_output,
+        model: last_model,
+        is_thinking,
+        conversation_id: conversation_id.to_string(),
+        last_modified_ms,
+    })
+}
+
+const REMOTE_AGY_TELEMETRY_SCRIPT: &str = r#"
+import json, os, shutil, subprocess, sys
+
+req = json.loads(sys.stdin.read() or "{}")
+want_context = bool(req.get("want_context", True))
+want_quota = bool(req.get("want_quota", False))
+tail_bytes = int(req.get("tail_bytes", 49152))
+
+out = {"ok": True, "context_tail": None, "conversation_id": None, "last_modified_ms": 0, "groups": None, "error": None}
+
+if want_context:
+    brain = os.path.expanduser("~/.gemini/antigravity-cli/brain")
+    best = None
+    if os.path.isdir(brain):
+        try:
+            entries = []
+            for name in os.listdir(brain):
+                if name.startswith("."):
+                    continue
+                p = os.path.join(brain, name)
+                if os.path.isdir(p):
+                    try:
+                        entries.append((os.path.getmtime(p), name, p))
+                    except OSError:
+                        pass
+            entries.sort(reverse=True)
+            for _, name, p in entries[:5]:
+                tr = os.path.join(p, ".system_generated", "logs", "transcript.jsonl")
+                if os.path.isfile(tr):
+                    try:
+                        st = os.stat(tr)
+                        cand = (st.st_mtime, name, tr, st.st_size)
+                        if best is None or cand[0] > best[0]:
+                            best = cand
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    if best is not None:
+        mtime, conv_id, tr_path, size = best
+        try:
+            with open(tr_path, "rb") as f:
+                if size > tail_bytes:
+                    f.seek(size - tail_bytes)
+                raw = f.read().decode("utf-8", errors="ignore")
+            out["context_tail"] = raw
+            out["conversation_id"] = conv_id
+            out["last_modified_ms"] = int(mtime * 1000)
+        except OSError:
+            pass
+
+if want_quota:
+    agy = shutil.which("agy")
+    if not agy:
+        cand = os.path.expanduser("~/.local/bin/agy")
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            agy = cand
+    if not agy:
+        out["error"] = "agy binary not found"
+    else:
+        try:
+            proc = subprocess.run([agy, "usage", "--json"], capture_output=True, text=True, timeout=15)
+            if proc.returncode == 0:
+                data = json.loads(proc.stdout)
+                out["groups"] = data.get("command", {}).get("data", {}).get("groups", [])
+            else:
+                out["error"] = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:300]
+        except Exception as e:
+            out["error"] = str(e)[:300]
+
+print(json.dumps(out))
+"#;
+
+struct RawTelemetryFetch {
+    context: Option<AgyContextSnapshot>,
+    groups: Option<Vec<AgyUsageGroup>>,
+    error: Option<String>,
+}
+
+fn fetch_local_context() -> Option<AgyContextSnapshot> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)?;
+    let brain = home.join(".gemini").join("antigravity-cli").join("brain");
+    let entries = std::fs::read_dir(&brain).ok()?;
+    let mut best: Option<(std::time::SystemTime, String, PathBuf)> = None;
+
+    for ent in entries.flatten() {
+        let name = ent.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let tr = ent
+            .path()
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        if let Ok(meta) = std::fs::metadata(&tr) {
+            if meta.is_file() {
+                if let Ok(mtime) = meta.modified() {
+                    if best.as_ref().is_none_or(|b| mtime > b.0) {
+                        best = Some((mtime, name, tr));
+                    }
+                }
+            }
+        }
+    }
+
+    let (mtime, conv_id, tr_path) = best?;
+    let mut file = std::fs::File::open(&tr_path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size > CONTEXT_TAIL_BYTES {
+        let _ = file.seek(SeekFrom::Start(size - CONTEXT_TAIL_BYTES));
+    }
+    let mut buf = Vec::new();
+    let _ = file.read_to_end(&mut buf);
+    let tail = String::from_utf8_lossy(&buf);
+    let mtime_ms = mtime
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    parse_context_from_jsonl_tail(&tail, &conv_id, mtime_ms)
+}
+
+fn fetch_local_quota() -> Result<Vec<AgyUsageGroup>, String> {
+    let agy_cmd = which::which("agy").ok().or_else(|| {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|h| PathBuf::from(h).join(".local").join("bin").join("agy"))
+            .filter(|p| p.is_file())
+    });
+    let Some(bin) = agy_cmd else {
+        return Err("agy binary not found locally".to_string());
+    };
+    let output = std::process::Command::new(bin)
+        .args(["usage", "--json"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            format!("agy exited with {}", output.status)
+        } else {
+            err
+        });
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let val: serde_json::Value =
+        serde_json::from_str(&stdout).map_err(|e| format!("Invalid usage JSON: {}", e))?;
+    Ok(val
+        .pointer("/command/data/groups")
+        .and_then(|v| serde_json::from_value::<Vec<AgyUsageGroup>>(v.clone()).ok())
+        .unwrap_or_default())
+}
+
+fn fetch_remote_telemetry(
+    server: &RemoteServer,
+    want_context: bool,
+    want_quota: bool,
+) -> RawTelemetryFetch {
+    let payload = serde_json::json!({
+        "want_context": want_context,
+        "want_quota": want_quota,
+        "tail_bytes": CONTEXT_TAIL_BYTES,
+    })
+    .to_string();
+
+    match run_remote_python(
+        server,
+        REMOTE_AGY_TELEMETRY_SCRIPT,
+        Some(payload.as_bytes()),
+    ) {
+        Ok(output) if output.status.success() => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            match serde_json::from_str::<serde_json::Value>(stdout.trim()) {
+                Ok(val) => {
+                    let context =
+                        val.get("context_tail")
+                            .and_then(|v| v.as_str())
+                            .and_then(|tail| {
+                                let conv_id = val
+                                    .get("conversation_id")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("");
+                                let mtime = val
+                                    .get("last_modified_ms")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0);
+                                parse_context_from_jsonl_tail(tail, conv_id, mtime)
+                            });
+                    let groups = val.get("groups").and_then(|v| {
+                        if v.is_null() {
+                            None
+                        } else {
+                            serde_json::from_value::<Vec<AgyUsageGroup>>(v.clone()).ok()
+                        }
+                    });
+                    let error = val
+                        .get("error")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    RawTelemetryFetch {
+                        context,
+                        groups,
+                        error,
+                    }
+                }
+                Err(e) => RawTelemetryFetch {
+                    context: None,
+                    groups: None,
+                    error: Some(format!("Invalid telemetry JSON: {}", e)),
+                },
+            }
+        }
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            RawTelemetryFetch {
+                context: None,
+                groups: None,
+                error: Some(if stderr.is_empty() {
+                    format!("SSH exited with {}", output.status)
+                } else {
+                    stderr
+                }),
+            }
+        }
+        Err(e) => RawTelemetryFetch {
+            context: None,
+            groups: None,
+            error: Some(e),
+        },
+    }
+}
+
+fn resolve_telemetry_target(
+    state: &AppState,
+    requested: Option<&str>,
+) -> (String, Option<RemoteServer>) {
+    let trimmed = requested.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(id) = trimmed {
+        if id.eq_ignore_ascii_case("local") {
+            return ("local".to_string(), None);
+        }
+        if let Some(srv) = state.manager.get_server(id) {
+            return (srv.id.clone(), Some(srv));
+        }
+    }
+    if let Some(first) = state.manager.get_servers().into_iter().next() {
+        return (first.id.clone(), Some(first));
+    }
+    ("local".to_string(), None)
+}
+
+async fn load_cached_telemetry(
+    state: &AppState,
+    requested_server_id: Option<&str>,
+    want_context: bool,
+    want_quota: bool,
+    force: bool,
+) -> AgyTelemetryResponse {
+    let (cache_key, target_server) = resolve_telemetry_target(state, requested_server_id);
+    let snapshot = telemetry_cache()
+        .lock()
+        .get(&cache_key)
+        .cloned()
+        .unwrap_or_default();
+
+    let need_context = want_context
+        && !is_cache_fresh(
+            snapshot.context_fetched_at,
+            CONTEXT_CACHE_TTL,
+            force,
+            CONTEXT_FORCE_COOLDOWN,
+        );
+    let need_quota = want_quota
+        && !is_cache_fresh(
+            snapshot.quota_fetched_at,
+            QUOTA_CACHE_TTL,
+            force,
+            QUOTA_FORCE_COOLDOWN,
+        );
+
+    if !need_context && !need_quota {
+        return AgyTelemetryResponse {
+            ok: true,
+            server_id: Some(cache_key),
+            context: snapshot.context,
+            groups: snapshot.groups,
+            cached_context: true,
+            cached_quota: true,
+            error: None,
+        };
+    }
+
+    let fetched = tokio::task::spawn_blocking(move || match target_server {
+        Some(srv) => fetch_remote_telemetry(&srv, need_context, need_quota),
+        None => {
+            let context = if need_context {
+                fetch_local_context()
+            } else {
+                None
+            };
+            let (groups, error) = if need_quota {
+                match fetch_local_quota() {
+                    Ok(g) => (Some(g), None),
+                    Err(e) => (None, Some(e)),
+                }
+            } else {
+                (None, None)
+            };
+            RawTelemetryFetch {
+                context,
+                groups,
+                error,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|e| RawTelemetryFetch {
+        context: None,
+        groups: None,
+        error: Some(format!("Telemetry task failed: {}", e)),
+    });
+
+    let now = Instant::now();
+    let mut cache = telemetry_cache().lock();
+    let entry = cache.entry(cache_key.clone()).or_default();
+    if need_context {
+        entry.context_fetched_at = Some(now);
+        if fetched.context.is_some() {
+            entry.context = fetched.context;
+        }
+    }
+    if need_quota {
+        entry.quota_fetched_at = Some(now);
+        if let Some(groups) = fetched.groups {
+            entry.groups = groups;
+        }
+    }
+
+    let final_context = entry.context.clone();
+    let final_groups = entry.groups.clone();
+    drop(cache);
+
+    AgyTelemetryResponse {
+        ok: fetched.error.is_none() || final_context.is_some() || !final_groups.is_empty(),
+        server_id: Some(cache_key),
+        context: final_context,
+        groups: final_groups,
+        cached_context: !need_context,
+        cached_quota: !need_quota,
+        error: fetched.error,
+    }
+}
+
+/// GET /api/agy/telemetry?server_id=...&include_quota=true|false&force=false
+/// Combined, server-cached AGY context + 5h/weekly quota telemetry.
+pub async fn fetch_agy_telemetry_handler(
+    Query(params): Query<HashMap<String, String>>,
+    State(state): State<AppState>,
+) -> Json<AgyTelemetryResponse> {
+    let requested = params.get("server_id").map(String::as_str);
+    let include_quota = params
+        .get("include_quota")
+        .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
+    let force = params
+        .get("force")
+        .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
+
+    Json(load_cached_telemetry(&state, requested, true, include_quota, force).await)
+}
+
+/// GET /api/agy/usage?server_id=...&force=false
+/// Fetch 5h & weekly AGY quota usage (backed by the shared 180s TTL cache).
+pub async fn fetch_agy_usage_handler(
+    Query(params): Query<HashMap<String, String>>,
+    State(state): State<AppState>,
+) -> Json<AgyUsageResponse> {
+    let requested = params.get("server_id").map(String::as_str);
+    let force = params
+        .get("force")
+        .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
+    let tel = load_cached_telemetry(&state, requested, false, true, force).await;
+    Json(AgyUsageResponse {
+        ok: tel.ok && !tel.groups.is_empty(),
+        groups: tel.groups,
+        error: tel.error,
+        server_id: tel.server_id,
+        cached: tel.cached_quota,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +1068,53 @@ mod tests {
             "colors": { "accent": "#d97757" }
         });
         assert!(validate_agy_theme_json(&bad_name).is_err());
+    }
+
+    #[test]
+    fn parses_context_from_truncated_jsonl_tail() {
+        let tail = concat!(
+            "truncated_partial_leading_line_without_brace\"}\n",
+            "{\"type\":\"USER_INPUT\",\"source\":\"USER_EXPLICIT\",\"content\":\"hi\"}\n",
+            "{\"type\":\"PLANNER_RESPONSE\",\"source\":\"MODEL\",\"model\":\"gemini-2.5-pro\",\"input_tokens\":50000,\"cache_read_tokens\":150000,\"output_tokens\":1200,\"content\":\"Done\"}\n"
+        );
+        let snap = parse_context_from_jsonl_tail(tail, "conv-1", 123456).expect("parsed");
+        assert_eq!(snap.used_tokens, 200_000);
+        assert_eq!(snap.max_tokens, 1_000_000);
+        assert_eq!(snap.remaining_tokens, 800_000);
+        assert_eq!(snap.percent, 20);
+        assert_eq!(snap.remaining_percent, 80);
+        assert!(!snap.is_thinking);
+        assert_eq!(snap.conversation_id, "conv-1");
+    }
+
+    #[test]
+    fn infers_context_window_by_model_family() {
+        assert_eq!(infer_max_context_tokens(Some("claude-sonnet-4")), 200_000);
+        assert_eq!(infer_max_context_tokens(Some("gpt-4o")), 128_000);
+        assert_eq!(infer_max_context_tokens(Some("gemini-2.5-pro")), 1_000_000);
+        assert_eq!(infer_max_context_tokens(None), 1_000_000);
+    }
+
+    #[test]
+    fn cache_freshness_enforces_ttl_and_force_cooldown() {
+        let now = Instant::now();
+        assert!(is_cache_fresh(
+            Some(now),
+            Duration::from_secs(60),
+            false,
+            Duration::from_secs(10)
+        ));
+        assert!(is_cache_fresh(
+            Some(now),
+            Duration::from_secs(60),
+            true,
+            Duration::from_secs(10)
+        ));
+        assert!(!is_cache_fresh(
+            None,
+            Duration::from_secs(60),
+            false,
+            Duration::from_secs(10)
+        ));
     }
 }

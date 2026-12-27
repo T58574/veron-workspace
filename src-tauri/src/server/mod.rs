@@ -611,10 +611,18 @@ pub fn create_router(state: AppState) -> Router {
             post(handlers::browser::open_browser_handler),
         )
         .route("/api/browser/proxy", any(disabled_browser_proxy_handler))
-        // Antigravity CLI (agy 1.6.0+) live theme sync
+        // Antigravity CLI (agy 1.6.0+) live theme sync & cached telemetry/quota
         .route(
             "/api/agy/theme/sync",
             post(handlers::agy::sync_agy_theme_handler),
+        )
+        .route(
+            "/api/agy/usage",
+            get(handlers::agy::fetch_agy_usage_handler),
+        )
+        .route(
+            "/api/agy/telemetry",
+            get(handlers::agy::fetch_agy_telemetry_handler),
         )
         // Agent PC Control & managed Chromium CDP routes
         .route(
@@ -649,6 +657,54 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/control/windows/focus",
             post(handlers::control::focus_window_handler),
+        )
+        .route(
+            "/api/control/windows/op",
+            post(handlers::control_vision::window_op_handler),
+        )
+        .route(
+            "/api/control/launch",
+            post(handlers::control_vision::launch_app_handler),
+        )
+        .route(
+            "/api/control/ui-tree",
+            post(handlers::control_vision::ui_tree_handler),
+        )
+        .route(
+            "/api/control/ui-click",
+            post(handlers::control_vision::ui_click_handler),
+        )
+        .route(
+            "/api/control/ui-set",
+            post(handlers::control_vision::ui_set_handler),
+        )
+        .route(
+            "/api/control/ocr",
+            post(handlers::control_vision::ocr_handler),
+        )
+        .route(
+            "/api/control/ocr-click",
+            post(handlers::control_vision::ocr_click_handler),
+        )
+        .route(
+            "/api/control/sense",
+            post(handlers::control_vision::sense_handler),
+        )
+        .route(
+            "/api/control/click-mark",
+            post(handlers::control_vision::click_mark_handler),
+        )
+        .route(
+            "/api/control/find-image",
+            post(handlers::control_vision::find_image_handler),
+        )
+        .route(
+            "/api/control/snap-diff",
+            post(handlers::control_vision::snap_diff_handler),
+        )
+        .route(
+            "/api/control/click-and-diff",
+            post(handlers::control_vision::click_and_diff_handler),
         )
         .route(
             "/api/control/input",
