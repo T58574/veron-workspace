@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-27
+
+### Added
+
+- **updater:** Auto-download updates and prompt restart modal
+
+  Start downloading available updates in the background automatically and show a restart confirmation dialog once verified.
+
+- **control:** Add screen-edge glow strips to activity overlay
+
+  Port the 4-strip click-through topmost glow (WDA_EXCLUDEFROMCAPTURE) from veron-eye, enabled by default and toggleable via /api/control/overlay.
+
+### Fixed
+
+- **control:** Enter per-monitor DPI context in UI Automation
+
+  Match physical coordinates used by screen capture and mouse input on scaled displays (e.g. 1.25x).
+
 ## [3.0.0] - 2026-12-27
 
 ### Added
