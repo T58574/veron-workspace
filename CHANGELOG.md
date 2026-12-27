@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.2] - 2026-12-27
+
+### Changed
+
+- **control:** Format overlay.rs with rustfmt
+
 ## [3.0.1] - 2026-12-27
 
 ### Added
