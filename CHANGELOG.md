@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-27
+
+### Added
+
+- **control:** Add batch, overlay, apps.json UI, fs read-lines, per-pane AGY, and diagnostic logger
+
+- **control:** Add native launch, semantic vision APIs, and terminal quota bar
+
+  - Add native app launcher (/api/control/launch) and window ops (/api/control/windows/op) without PowerShell scripts, supporting optional <data_dir>/apps.json aliases.
+  - Port UI Automation, WinRT OCR, semantic /sense with Set-of-Mark and click-mark, template matching (/find-image), and in-memory frame diffing (/snap-diff, /click-and-diff) under Veron Bearer auth, capability gates, kill-switch, and audit log.
+  - Add server-cached /api/agy/telemetry and /api/agy/usage endpoints (48 KiB tail seek, 15s context / 180s quota TTL) and a deduplicated slim TerminalQuotaBar with weekly limits popover on hover.
+
+### Changed
+
+- **assets:** Move VERON.svg wordmark into src/assets
+
+- **deps:** Upgrade npm and Cargo dependencies
+
+- **ui:** Overhaul header, auto-grid, remote, file cache, bridge UI, and drop browser/shortcuts
+
 ## [0.2.6] - 2026-12-19
 
 ### Added
