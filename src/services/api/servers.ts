@@ -156,7 +156,6 @@ export async function deleteServerFsItem(path: string, serverId?: string): Promi
 
 export interface BridgeEnvSummary {
   has_bot_token: boolean;
-  has_groq_key: boolean;
   allowed_user_ids: string;
   owner_chat_id: string;
   agy_timeout_seconds: number | null;
@@ -186,7 +185,6 @@ export interface InstallBridgePayload {
   telegram_bot_token?: string;
   allowed_user_ids?: string;
   owner_chat_id?: string;
-  groq_api_key?: string;
   agy_timeout_seconds?: number;
   bot_lang?: 'en' | 'ru';
   telegram_topics_enabled?: boolean;

@@ -4,8 +4,6 @@ import {
   Palette,
   Terminal,
   HardDrive,
-  Keyboard,
-  Compass,
   Send,
   MousePointerClick,
 } from 'lucide-react';
@@ -16,8 +14,6 @@ export type SettingsTabId =
   | 'appearance'
   | 'terminal'
   | 'captures'
-  | 'shortcuts'
-  | 'browser'
   | 'bridge'
   | 'control';
 
@@ -46,7 +42,7 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       id: 'general',
       label: t.settings.nav.general,
       icon: <Sliders className="w-4 h-4" />,
-      keywords: ['general', 'общие', 'lang', 'язык', 'cwd', 'папка'],
+      keywords: ['general', 'общие', 'lang', 'язык', 'cwd', 'папка', 'logs', 'логи', 'tunnel', 'туннель'],
     },
     {
       id: 'appearance',
@@ -67,28 +63,16 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       keywords: ['captures', 'снимки', 'экрана', 'скриншоты', 'screen', 'очистка', 'storage', 'файлы'],
     },
     {
-      id: 'shortcuts',
-      label: t.settings.nav.shortcuts,
-      icon: <Keyboard className="w-4 h-4" />,
-      keywords: ['shortcuts', 'сочетания', 'клавиш', 'горячие', 'keys', 'hotkeys', 'ctrl', 'alt'],
-    },
-    {
-      id: 'browser',
-      label: t.settings.nav.browser,
-      icon: <Compass className="w-4 h-4" />,
-      keywords: ['browser', 'браузер', 'url', 'ссылки', 'web', 'интернет', 'socks5', 'proxy', 'прокси', 'cookie', 'кэш'],
-    },
-    {
       id: 'bridge',
       label: t.settings.nav.bridge,
       icon: <Send className="w-4 h-4" />,
-      keywords: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'groq', 'mind'],
+      keywords: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'mind'],
     },
     {
       id: 'control',
       label: t.settings.nav.control,
       icon: <MousePointerClick className="w-4 h-4" />,
-      keywords: ['control', 'управление', 'pc', 'пк', 'agent', 'агент', 'mcp', 'playwright', 'cdp', 'screen', 'экран', 'click', 'клик', 'mouse', 'мышь', 'chrome', 'chromium', 'firefox'],
+      keywords: ['control', 'управление', 'pc', 'пк', 'agent', 'агент', 'mcp', 'playwright', 'cdp', 'screen', 'экран', 'click', 'клик', 'mouse', 'мышь', 'apps', 'overlay'],
     },
   ];
 

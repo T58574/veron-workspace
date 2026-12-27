@@ -80,8 +80,6 @@ pub struct InstallBridgePayload {
     #[serde(default)]
     pub owner_chat_id: Option<String>,
     #[serde(default)]
-    pub groq_api_key: Option<String>,
-    #[serde(default)]
     pub agy_timeout_seconds: Option<u64>,
     #[serde(default)]
     pub bot_lang: Option<String>,
@@ -492,7 +490,6 @@ if installed:
 
 env_summary = {
     "has_bot_token": False,
-    "has_groq_key": False,
     "allowed_user_ids": "",
     "owner_chat_id": "",
     "agy_timeout_seconds": None,
@@ -512,8 +509,6 @@ if env_exists:
                 v = v.strip().strip('"').strip("'")
                 if k == 'TELEGRAM_BOT_TOKEN':
                     env_summary['has_bot_token'] = bool(v)
-                elif k == 'GROQ_API_KEY':
-                    env_summary['has_groq_key'] = bool(v)
                 elif k == 'ALLOWED_USER_IDS':
                     env_summary['allowed_user_ids'] = v
                 elif k == 'OWNER_CHAT_ID':
@@ -614,14 +609,6 @@ fn deploy_remote_bridge(
             env_updates.insert(
                 "OWNER_CHAT_ID".to_string(),
                 serde_json::Value::String(sanitize_env("OWNER_CHAT_ID", cid)?),
-            );
-        }
-    }
-    if let Some(ref groq) = payload.groq_api_key {
-        if !groq.trim().is_empty() {
-            env_updates.insert(
-                "GROQ_API_KEY".to_string(),
-                serde_json::Value::String(sanitize_env("GROQ_API_KEY", groq)?),
             );
         }
     }
@@ -893,10 +880,21 @@ except Exception:
 
 logs = ''
 try:
-    r = subprocess.run(['journalctl', '--user', '-u', 'veron-bridge.service', '-n', '80', '--no-pager'], capture_output=True, text=True, timeout=10)
-    logs = (r.stdout or r.stderr or '').strip()
-except Exception as e:
-    logs = f'Failed to read journalctl: {e}'
+    r = subprocess.run(['journalctl', '--user', '-u', 'veron-bridge.service', '-n', '100', '--no-pager'], capture_output=True, text=True, timeout=10)
+    logs = (r.stdout or '').strip()
+except Exception:
+    logs = ''
+
+if not logs or 'No entries' in logs:
+    import os
+    log_file = os.path.expanduser('~/.local/share/veron-bridge/logs/veron-bridge.log')
+    if os.path.isfile(log_file):
+        try:
+            with open(log_file, 'r', encoding='utf-8', errors='replace') as f:
+                tail = f.readlines()[-120:]
+            logs = ''.join(tail).strip()
+        except Exception as e:
+            logs = f'Failed to read {log_file}: {e}'
 
 print(json.dumps({
     "service_active": active,

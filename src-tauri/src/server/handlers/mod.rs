@@ -1,6 +1,5 @@
 pub mod agy;
 pub mod bridge;
-pub mod browser;
 pub mod captures;
 pub mod configs;
 pub mod control;

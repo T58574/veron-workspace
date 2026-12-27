@@ -11,11 +11,6 @@ impl SessionManager {
         crate::open_folder::reveal_folder(&self.paths.captures())
     }
 
-    /// Opens the folder the built-in browser writes its downloads to.
-    pub fn open_downloads_in_explorer(&self) -> Result<(), String> {
-        crate::open_folder::reveal_folder(&self.paths.downloads())
-    }
-
     pub fn get_captures_dir(&self) -> PathBuf {
         self.paths.captures().clone()
     }

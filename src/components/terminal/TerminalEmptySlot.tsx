@@ -1,23 +1,18 @@
 import React from 'react';
-import { Globe, Plus, Terminal as TermIcon } from 'lucide-react';
+import { Plus, Terminal as TermIcon } from 'lucide-react';
 import { AntigravityIcon } from '../AntigravityIcon';
-import { useI18n } from '../../i18n';
 
 interface TerminalEmptySlotProps {
   isAntigravity?: boolean;
   isDragOver?: boolean;
   onSplit: () => void;
-  onOpenBrowser?: () => void;
 }
 
 export const TerminalEmptySlot: React.FC<TerminalEmptySlotProps> = ({
   isAntigravity = false,
   isDragOver = false,
   onSplit,
-  onOpenBrowser,
 }) => {
-  const { t } = useI18n();
-
   return (
     <div
       className={`flex-1 flex flex-col items-center justify-center border border-dashed rounded-2xl m-1 p-6 transition-all duration-300 ease-apple ${
@@ -52,16 +47,6 @@ export const TerminalEmptySlot: React.FC<TerminalEmptySlotProps> = ({
             </>
           )}
         </button>
-        {onOpenBrowser && (
-          <button
-            type="button"
-            onClick={onOpenBrowser}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-veron-control hover:bg-veron-controlHover hover:text-accent text-xs text-veron-muted rounded-xl transition-all duration-200 ease-apple border border-veron-border press-scale"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>{t.browser.newBrowserPane}</span>
-          </button>
-        )}
       </div>
     </div>
   );

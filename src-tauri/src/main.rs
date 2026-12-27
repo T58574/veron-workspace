@@ -1,7 +1,6 @@
 #![windows_subsystem = "windows"]
 
 mod browser;
-mod browser_bridge;
 mod captures;
 mod clipboard;
 mod control;
@@ -19,7 +18,7 @@ mod ssh;
 mod updater;
 mod win_platform;
 
-use browser::{BrowserAction, BrowserEvent, BrowserState, RectDto};
+use browser::BrowserEvent;
 use server::{create_router, get_network_interfaces, AppState, DEFAULT_PORT};
 use session::paths::VeronPaths;
 use session::SessionManager;
@@ -287,18 +286,6 @@ fn spawn_gui_bridge_listener(port: u16, auth_token: String, proxy: EventLoopProx
     });
 }
 
-fn push_remote_browser_state(port: u16, auth_token: &str, state: &BrowserState) {
-    if let Ok(body) = serde_json::to_string(state) {
-        let _ = send_local_http_request(
-            port,
-            "POST",
-            "/api/gui-bridge/state",
-            auth_token,
-            Some(&body),
-        );
-    }
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
 
@@ -490,7 +477,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None,
             None,
             None,
-            Arc::new(parking_lot::RwLock::new(BrowserState::default())),
         );
     }
 
@@ -555,8 +541,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (None, None)
     };
 
-    let browser_state = Arc::new(parking_lot::RwLock::new(BrowserState::default()));
-    let browser_state_for_server = browser_state.clone();
     let browser_proxy_for_server = browser_proxy.clone();
 
     let (bind_tx, bind_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
@@ -712,7 +696,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 port,
                 auth_token: auth_token_for_server.clone(),
                 browser_proxy: browser_proxy_for_server,
-                browser_state: browser_state_for_server,
                 lan_enabled,
                 bind_addr: host,
                 lan_shutdown: Arc::new(parking_lot::Mutex::new(None)),
@@ -878,7 +861,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         event_loop,
         Some(session_manager_for_events),
         Some(tunnel_for_events),
-        browser_state,
     )
 }
 
@@ -892,7 +874,6 @@ fn run_gui_shell(
     existing_event_loop: Option<tao::event_loop::EventLoop<BrowserEvent>>,
     local_manager: Option<Arc<SessionManager>>,
     local_tunnel: Option<Arc<reverse_tunnel::ReverseTunnelSupervisor>>,
-    browser_state: Arc<parking_lot::RwLock<BrowserState>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = existing_event_loop
         .unwrap_or_else(|| EventLoopBuilder::<BrowserEvent>::with_user_event().build());
@@ -981,326 +962,14 @@ fn run_gui_shell(
     )?);
     let mut main_web_context_guard = Some(main_web_context);
 
-    struct ChildBrowserSession {
-        webview: wry::WebView,
-        server_id: Option<String>,
-        proxy_port: Option<u16>,
-        last_url: String,
-        last_bounds: RectDto,
-    }
-
-    let mut child_session: Option<ChildBrowserSession> = None;
-    let browser_state_for_events = browser_state;
     let browser_proxy_for_events = browser_proxy;
     let mut recovery_timestamps: Vec<std::time::Instant> = Vec::new();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
-        let sync_browser_state = |state_lock: &parking_lot::RwLock<BrowserState>| {
-            if attached_to_daemon {
-                let snapshot = state_lock.read().clone();
-                push_remote_browser_state(port, &auth_token, &snapshot);
-            }
-        };
-
         match event {
             Event::UserEvent(browser_event) => match browser_event {
-                BrowserEvent::Show {
-                    url,
-                    bounds,
-                    server_id,
-                    proxy_port,
-                } => {
-                    let rect: wry::Rect = bounds.clone().into();
-                    let needs_recreate = match &child_session {
-                        Some(s) => s.server_id != server_id || s.proxy_port != proxy_port,
-                        None => true,
-                    };
-
-                    if needs_recreate {
-                        child_session = None;
-
-                        let profile_dir = veron_paths.browser_profile(server_id.as_deref());
-                        let _ = std::fs::create_dir_all(&profile_dir);
-
-                        let mut web_context = wry::WebContext::new(Some(profile_dir));
-                        let hide_scrollbars_script = r#"
-(function() {
-    function injectScrollbarsCss() {
-        if (!document.getElementById('__veron_hide_scrollbars')) {
-            var s = document.createElement('style');
-            s.id = '__veron_hide_scrollbars';
-            s.textContent = '* { scrollbar-width: none !important; -ms-overflow-style: none !important; } *::-webkit-scrollbar { width: 0px !important; height: 0px !important; display: none !important; background: transparent !important; }';
-            (document.head || document.documentElement).appendChild(s);
-        }
-    }
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', injectScrollbarsCss);
-    }
-    injectScrollbarsCss();
-    if (document.documentElement) {
-        var obs = new MutationObserver(function() {
-            if (!document.getElementById('__veron_hide_scrollbars')) {
-                injectScrollbarsCss();
-            }
-        });
-        obs.observe(document.documentElement, { childList: true, subtree: true });
-    }
-})();
-"#;
-                        let mut init_script = String::from(browser_bridge::BRIDGE_SCRIPT);
-                        init_script.push('\n');
-                        init_script.push_str(hide_scrollbars_script);
-
-                        let mut builder =
-                            wry::WebViewBuilder::new_with_web_context(&mut web_context)
-                                .with_bounds(rect)
-                                .with_visible(true)
-                                .with_url(&url)
-                                .with_initialization_script(&init_script);
-
-                        if let Some(p) = proxy_port {
-                            builder = builder.with_proxy_config(wry::ProxyConfig::Socks5(
-                                wry::ProxyEndpoint {
-                                    host: "127.0.0.1".into(),
-                                    port: p.to_string(),
-                                },
-                            ));
-                        }
-
-                        let state_clone = browser_state_for_events.clone();
-                        let page_loaded_proxy = browser_proxy_for_events.clone();
-                        let auth_for_cb = auth_token.clone();
-                        builder = builder.with_on_page_load_handler(move |ev, page_url| {
-                            match ev {
-                                wry::PageLoadEvent::Finished => {
-                                    {
-                                        let mut lock = state_clone.write();
-                                        lock.current_url = page_url;
-                                        lock.is_loading = false;
-                                    }
-                                    if attached_to_daemon {
-                                        let snap = state_clone.read().clone();
-                                        push_remote_browser_state(port, &auth_for_cb, &snap);
-                                    }
-                                    if let Some(ref proxy) = page_loaded_proxy {
-                                        let _ = proxy.send_event(BrowserEvent::PageLoaded);
-                                    }
-                                }
-                                wry::PageLoadEvent::Started => {
-                                    let mut lock = state_clone.write();
-                                    lock.is_loading = true;
-                                }
-                            }
-                        });
-
-                        let state_clone2 = browser_state_for_events.clone();
-                        let auth_for_title = auth_token.clone();
-                        builder = builder.with_document_title_changed_handler(move |title| {
-                            {
-                                let mut lock = state_clone2.write();
-                                lock.title = title;
-                            }
-                            if attached_to_daemon {
-                                let snap = state_clone2.read().clone();
-                                push_remote_browser_state(port, &auth_for_title, &snap);
-                            }
-                        });
-
-                        let downloads_dir = veron_paths.downloads();
-                        let _ = std::fs::create_dir_all(&downloads_dir);
-                        builder = builder.with_download_started_handler(
-                            move |url: String, dest_path: &mut std::path::PathBuf| {
-                                *dest_path =
-                                    browser::download_target(&downloads_dir, &url, dest_path);
-                                true
-                            },
-                        );
-
-                        match builder.build_as_child(&window) {
-                            Ok(wv) => {
-                                if let Some(ref proxy) = browser_proxy_for_events {
-                                    win_platform::attach_webview_process_failed_handler(
-                                        &wv,
-                                        proxy.clone(),
-                                        true,
-                                    );
-                                }
-                                let can_back = wv.can_go_back().unwrap_or(false);
-                                let can_fwd = wv.can_go_forward().unwrap_or(false);
-                                {
-                                    let mut lock = browser_state_for_events.write();
-                                    lock.is_visible = true;
-                                    lock.current_url = url.clone();
-                                    lock.can_go_back = can_back;
-                                    lock.can_go_forward = can_fwd;
-                                    lock.server_id = server_id.clone();
-                                }
-                                sync_browser_state(&browser_state_for_events);
-
-                                child_session = Some(ChildBrowserSession {
-                                    webview: wv,
-                                    server_id,
-                                    proxy_port,
-                                    last_url: url,
-                                    last_bounds: bounds,
-                                });
-                            }
-                            Err(err) => {
-                                tracing::error!("Failed to create native child WebView: {}", err);
-                            }
-                        }
-                    } else if let Some(ref mut session) = child_session {
-                        let _ = session.webview.set_bounds(rect);
-                        let _ = session.webview.set_visible(true);
-                        session.last_bounds = bounds;
-                        let already_loaded = browser_state_for_events.read().current_url == url;
-                        if !already_loaded {
-                            let _ = session.webview.load_url(&url);
-                            session.last_url = url.clone();
-                        }
-                        let can_back = session.webview.can_go_back().unwrap_or(false);
-                        let can_fwd = session.webview.can_go_forward().unwrap_or(false);
-                        {
-                            let mut lock = browser_state_for_events.write();
-                            lock.is_visible = true;
-                            lock.current_url = url;
-                            lock.can_go_back = can_back;
-                            lock.can_go_forward = can_fwd;
-                        }
-                        sync_browser_state(&browser_state_for_events);
-                    }
-                }
-                BrowserEvent::Hide => {
-                    if let Some(ref mut session) = child_session {
-                        let _ = session.webview.set_visible(false);
-                        {
-                            let mut lock = browser_state_for_events.write();
-                            lock.is_visible = false;
-                        }
-                        sync_browser_state(&browser_state_for_events);
-                    }
-                }
-                BrowserEvent::SetBounds { bounds } => {
-                    if let Some(ref mut session) = child_session {
-                        session.last_bounds = bounds.clone();
-                        let _ = session.webview.set_bounds(bounds.into());
-                    }
-                }
-                BrowserEvent::Navigate {
-                    url,
-                    server_id,
-                    proxy_port,
-                } => {
-                    let needs_recreate = match &child_session {
-                        Some(s) => s.server_id != server_id || s.proxy_port != proxy_port,
-                        None => true,
-                    };
-                    if needs_recreate {
-                        let scale = window.scale_factor();
-                        let bounds = match &child_session {
-                            Some(s) => {
-                                if let Ok(b) = s.webview.bounds() {
-                                    let pos = b.position.to_logical::<f64>(scale);
-                                    let sz = b.size.to_logical::<f64>(scale);
-                                    RectDto {
-                                        x: pos.x,
-                                        y: pos.y,
-                                        width: sz.width,
-                                        height: sz.height,
-                                    }
-                                } else {
-                                    s.last_bounds.clone()
-                                }
-                            }
-                            None => RectDto {
-                                x: 0.0,
-                                y: 0.0,
-                                width: 600.0,
-                                height: 600.0,
-                            },
-                        };
-                        if let Some(ref p) = browser_proxy_for_events {
-                            let _ = p.send_event(BrowserEvent::Show {
-                                url,
-                                bounds,
-                                server_id,
-                                proxy_port,
-                            });
-                        }
-                    } else if let Some(ref mut session) = child_session {
-                        let _ = session.webview.load_url(&url);
-                        session.last_url = url.clone();
-                        let can_back = session.webview.can_go_back().unwrap_or(false);
-                        let can_fwd = session.webview.can_go_forward().unwrap_or(false);
-                        {
-                            let mut lock = browser_state_for_events.write();
-                            lock.current_url = url;
-                            lock.can_go_back = can_back;
-                            lock.can_go_forward = can_fwd;
-                        }
-                        sync_browser_state(&browser_state_for_events);
-                    }
-                }
-                BrowserEvent::Action { action, value } => {
-                    if let Some(ref mut session) = child_session {
-                        match action {
-                            BrowserAction::Back => {
-                                let _ = session.webview.go_back();
-                            }
-                            BrowserAction::Forward => {
-                                let _ = session.webview.go_forward();
-                            }
-                            BrowserAction::Reload => {
-                                let _ = session.webview.reload();
-                            }
-                            BrowserAction::SetZoom => {
-                                let factor = value
-                                    .unwrap_or(BrowserState::DEFAULT_ZOOM)
-                                    .clamp(BrowserState::MIN_ZOOM, BrowserState::MAX_ZOOM);
-                                let _ = session
-                                    .webview
-                                    .evaluate_script(&browser_bridge::zoom_script(factor));
-                                let mut lock = browser_state_for_events.write();
-                                lock.zoom_level = factor;
-                            }
-                            BrowserAction::Print => {
-                                let _ = session
-                                    .webview
-                                    .evaluate_script(browser_bridge::PRINT_SCRIPT);
-                            }
-                            BrowserAction::Find => {
-                                let _ = session
-                                    .webview
-                                    .evaluate_script(browser_bridge::OPEN_FIND_SCRIPT);
-                            }
-                            BrowserAction::ClearBrowsingData => {
-                                let _ = session
-                                    .webview
-                                    .evaluate_script(browser_bridge::CLEAR_DATA_SCRIPT);
-                            }
-                        }
-                        let can_back = session.webview.can_go_back().unwrap_or(false);
-                        let can_fwd = session.webview.can_go_forward().unwrap_or(false);
-                        {
-                            let mut lock = browser_state_for_events.write();
-                            lock.can_go_back = can_back;
-                            lock.can_go_forward = can_fwd;
-                        }
-                        sync_browser_state(&browser_state_for_events);
-                    }
-                }
-                BrowserEvent::PageLoaded => {
-                    if let Some(ref mut session) = child_session {
-                        let zoom = browser_state_for_events.read().zoom_level;
-                        if (zoom - BrowserState::DEFAULT_ZOOM).abs() > f64::EPSILON {
-                            let _ = session
-                                .webview
-                                .evaluate_script(&browser_bridge::zoom_script(zoom));
-                        }
-                    }
-                }
                 BrowserEvent::WebViewProcessFailed {
                     is_child,
                     needs_recreate,
@@ -1311,59 +980,40 @@ fn run_gui_shell(
                         tracing::error!(
                             "WebView2 auto-recovery rate limit reached (6 failures in 30s); skipping"
                         );
-                    } else {
+                    } else if !is_child {
                         recovery_timestamps.push(now);
-                        if !is_child {
-                            if needs_recreate {
-                                tracing::warn!(
-                                    "Main WebView2 browser process failed; recreating WebView cleanly"
-                                );
-                                main_webview = None;
-                                main_web_context_guard = None;
-                                let mut fresh_ctx =
-                                    wry::WebContext::new(Some(main_webview_data_dir.clone()));
-                                match build_main_webview(
-                                    &window,
-                                    &mut fresh_ctx,
-                                    port,
-                                    &auth_token,
-                                    browser_proxy_for_events.clone(),
-                                ) {
-                                    Ok(wv) => {
-                                        main_webview = Some(wv);
-                                        main_web_context_guard = Some(fresh_ctx);
-                                        tracing::info!("Main WebView2 recovered successfully");
-                                    }
-                                    Err(err) => {
-                                        tracing::error!(
-                                            "Failed to recreate main WebView2 after crash: {}",
-                                            err
-                                        );
-                                    }
+                        if needs_recreate {
+                            tracing::warn!(
+                                "Main WebView2 browser process failed; recreating WebView cleanly"
+                            );
+                            main_webview = None;
+                            main_web_context_guard = None;
+                            let mut fresh_ctx =
+                                wry::WebContext::new(Some(main_webview_data_dir.clone()));
+                            match build_main_webview(
+                                &window,
+                                &mut fresh_ctx,
+                                port,
+                                &auth_token,
+                                browser_proxy_for_events.clone(),
+                            ) {
+                                Ok(wv) => {
+                                    main_webview = Some(wv);
+                                    main_web_context_guard = Some(fresh_ctx);
+                                    tracing::info!("Main WebView2 recovered successfully");
                                 }
-                            } else if let Some(ref wv) = main_webview {
-                                tracing::warn!(
-                                    "Main WebView2 renderer process crashed; reloading page"
-                                );
-                                let _ = wv.reload();
-                            }
-                        } else if let Some(prev) = child_session.take() {
-                            if needs_recreate {
-                                tracing::warn!(
-                                    "Child WebView2 browser process failed; recreating panel"
-                                );
-                                if let Some(ref p) = browser_proxy_for_events {
-                                    let _ = p.send_event(BrowserEvent::Show {
-                                        url: prev.last_url,
-                                        bounds: prev.last_bounds,
-                                        server_id: prev.server_id,
-                                        proxy_port: prev.proxy_port,
-                                    });
+                                Err(err) => {
+                                    tracing::error!(
+                                        "Failed to recreate main WebView2 after crash: {}",
+                                        err
+                                    );
                                 }
-                            } else {
-                                let _ = prev.webview.reload();
-                                child_session = Some(prev);
                             }
+                        } else if let Some(ref wv) = main_webview {
+                            tracing::warn!(
+                                "Main WebView2 renderer process crashed; reloading page"
+                            );
+                            let _ = wv.reload();
                         }
                     }
                 }

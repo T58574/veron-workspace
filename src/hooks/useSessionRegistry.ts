@@ -55,13 +55,13 @@ export function useSessionRegistry({
   );
 
   /**
-   * The layout mode of the active workspace.
-   *
-   * A workspace that was never set follows the number of its sessions: a
-   * fresh workspace shows exactly as many panes as it has terminals.
+   * Auto-grid layout mode: always tracks the active terminal count (1..6)
+   * without manual layout-picker buttons in the header.
    */
-  const currentLayoutMode = (workspace.workspaceLayouts[activeWsId] ||
-    Math.min(Math.max(activeWorkspaceSessions.length, 1), 6)) as import('../types').LayoutMode;
+  const currentLayoutMode = Math.min(
+    Math.max(activeWorkspaceSessions.length, 1),
+    6
+  ) as import('../types').LayoutMode;
 
   const createTerminal = async (shell?: string, wsId?: string) => {
     const targetWsId = wsId || activeWsId;

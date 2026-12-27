@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { SessionInfo, Workspace } from '../types';
 import { AntigravityIcon } from './AntigravityIcon';
-import { VeronLogo } from './VeronLogo';
+import { VeronWordmark } from './VeronWordmark';
 import { VeronTheme } from '../services/theme';
 import { useI18n } from '../i18n';
 import { MobileToolbar } from './MobileToolbar';
@@ -27,7 +27,7 @@ interface MobileViewProps {
 export const MobileView: React.FC<MobileViewProps> = ({
   workspaces,
   activeWorkspaceId,
-  onSelectWorkspace,
+  onSelectWorkspace: _onSelectWorkspace,
   sessions,
   allSessions,
   activeSessionId,
@@ -81,17 +81,7 @@ export const MobileView: React.FC<MobileViewProps> = ({
       {/* Top Mobile Bar */}
       <div className="h-11 px-3 flex items-center justify-between border-b border-veron-border bg-veron-sidebar shrink-0 z-30">
         <div className="flex items-center gap-2">
-          <VeronLogo className="w-5 h-5 shrink-0" />
-          <span className="font-semibold text-xs tracking-wider uppercase font-mono text-veron-text">
-            Veron
-          </span>
-          {activeWorkspace && (
-            // `xs` is not a Tailwind breakpoint, so the badge was invisible on every
-            // screen size. Show it from 420px up instead.
-            <span className="hidden min-[420px]:inline text-[11px] px-2 py-0.5 rounded bg-veron-control border border-veron-border text-veron-muted max-w-[100px] truncate">
-              {activeWorkspace.name}
-            </span>
-          )}
+          <VeronWordmark className="h-4 w-auto text-veron-text shrink-0" />
         </div>
 
         {/* Session Switcher Pill */}
@@ -112,16 +102,11 @@ export const MobileView: React.FC<MobileViewProps> = ({
           <MobileSessionPicker
             isOpen={isSessionPickerOpen}
             onClose={() => setIsSessionPickerOpen(false)}
-            workspaces={workspaces}
             activeWorkspaceId={activeWorkspaceId}
-            onSelectWorkspace={onSelectWorkspace}
-            sessions={sessions}
-            allSessions={allSessions}
+            sessions={allSessions.length > 0 ? allSessions : sessions}
             activeSessionId={activeSession?.id ?? null}
             onSelectSession={onSelectSession}
             onCreateSession={onCreateSession}
-            activeWorkspace={activeWorkspace}
-            isAgyWorkspace={isAgyWorkspace}
           />
         </div>
       </div>

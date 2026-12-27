@@ -1,5 +1,6 @@
 use local_ip_address::{list_afinet_netifas, local_ip};
 use serde::Serialize;
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
 #[derive(Serialize, Clone, Debug)]
 pub struct NetworkInterface {
@@ -30,12 +31,24 @@ pub struct ShellOption {
     pub icon: String,
 }
 
-pub fn score_ip(name: &str, ip: &std::net::Ipv4Addr) -> i32 {
+/// Queries the OS routing table for the active outbound LAN IPv4 without sending packets.
+pub fn probe_default_route_ipv4() -> Option<Ipv4Addr> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("1.1.1.1:80").ok()?;
+    match sock.local_addr().ok()?.ip() {
+        IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() && !v4.is_link_local() => {
+            Some(v4)
+        }
+        _ => None,
+    }
+}
+
+pub fn score_ip(name: &str, ip: &Ipv4Addr) -> i32 {
     if ip.is_loopback() || ip.is_unspecified() {
         return -1000;
     }
     if ip.is_link_local() {
-        return -500;
+        return -800;
     }
 
     let octets = ip.octets();
@@ -55,6 +68,7 @@ pub fn score_ip(name: &str, ip: &std::net::Ipv4Addr) -> i32 {
         || name_lower.contains("hyper-v")
         || name_lower.contains("vmware")
         || name_lower.contains("virtualbox")
+        || name_lower.contains("bluetooth")
         || name_lower.contains("pseudo");
 
     let is_likely_wifi_or_ethernet = name_lower.contains("wi-fi")
@@ -74,7 +88,7 @@ pub fn score_ip(name: &str, ip: &std::net::Ipv4Addr) -> i32 {
         score += 500;
     }
     if is_virtual {
-        score -= 600;
+        score -= 700;
     }
 
     if is_192_168 {
@@ -89,14 +103,28 @@ pub fn score_ip(name: &str, ip: &std::net::Ipv4Addr) -> i32 {
 }
 
 pub fn get_network_interfaces() -> (String, Vec<NetworkInterface>) {
-    let mut candidates: Vec<(String, std::net::Ipv4Addr, i32)> = Vec::new();
+    let default_route_ip = probe_default_route_ipv4();
+    let mut candidates: Vec<(String, Ipv4Addr, i32)> = Vec::new();
 
     if let Ok(ifaces) = list_afinet_netifas() {
         for (name, ip) in ifaces {
-            if let std::net::IpAddr::V4(ipv4) = ip {
-                let score = score_ip(&name, &ipv4);
+            if let IpAddr::V4(ipv4) = ip {
+                if ipv4.is_loopback() || ipv4.is_unspecified() || ipv4.is_link_local() {
+                    continue;
+                }
+                let mut score = score_ip(&name, &ipv4);
+                if default_route_ip == Some(ipv4) {
+                    score += 1000;
+                }
                 candidates.push((name, ipv4, score));
             }
+        }
+    }
+
+    // Ensure the OS default-route IP is always present even if netifas missed it.
+    if let Some(def_ip) = default_route_ip {
+        if !candidates.iter().any(|(_, ip, _)| *ip == def_ip) {
+            candidates.push(("LAN".to_string(), def_ip, 1500));
         }
     }
 
@@ -106,16 +134,15 @@ pub fn get_network_interfaces() -> (String, Vec<NetworkInterface>) {
     let best_ip = candidates
         .first()
         .map(|(_, ip, _)| ip.to_string())
+        .or_else(|| default_route_ip.map(|ip| ip.to_string()))
         .unwrap_or_else(|| {
             local_ip()
                 .map(|ip| ip.to_string())
                 .unwrap_or_else(|_| "127.0.0.1".to_string())
         });
 
-    // Exclude loopback and unspecified addresses from interfaces list for the UI
     let interfaces = candidates
         .into_iter()
-        .filter(|(_, ip, _)| !ip.is_loopback() && !ip.is_unspecified())
         .map(|(name, ip, _)| NetworkInterface {
             name,
             ip: ip.to_string(),

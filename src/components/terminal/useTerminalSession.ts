@@ -5,13 +5,11 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import { SessionInfo } from '../../types';
-import { getWsUrl, copyToGlobalClipboard, openBrowserUrl, openNativeBrowser } from '../../services/api';
+import { getWsUrl, copyToGlobalClipboard, openBrowserUrl } from '../../services/api';
 import { DEFAULT_FONT_FAMILY, VeronTheme } from '../../services/theme';
 import { TypeaheadHandler } from '../../utils/typeahead';
 import { extractActiveProcess } from '../../utils/sessionUtils';
 import { useLatest } from '../../hooks/useLatest';
-import { useBrowserPreferences } from '../../hooks/useBrowserPreferences';
-import { resolveOpenTarget } from '../../services/browserRouting';
 import { TerminalTransport } from './terminalTransport';
 import { useTerminalAppearance } from './useTerminalAppearance';
 import { isKey } from './terminalKeys';
@@ -23,7 +21,6 @@ interface UseTerminalSessionProps {
   fontFamily?: string;
   lineHeight?: number;
   containerRef: React.RefObject<HTMLDivElement | null>;
-  onOpenBrowser?: (url?: string, serverId?: string | null) => void;
   onToast: (msg: string) => void;
   performPasteRef: React.MutableRefObject<() => Promise<void>>;
   openSearch: (initialQuery?: string) => void;
@@ -46,7 +43,6 @@ export function useTerminalSession({
   fontFamily,
   lineHeight,
   containerRef,
-  onOpenBrowser,
   onToast,
   performPasteRef,
   openSearch,
@@ -69,14 +65,8 @@ export function useTerminalSession({
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const [linesScrolledUp, setLinesScrolledUp] = useState(0);
 
-  const onOpenBrowserRef = useLatest(onOpenBrowser);
   const onToastRef = useLatest(onToast);
   const onActiveProcessChangeRef = useLatest(onActiveProcessChange);
-
-  // The settings of the browser decide where a link opens. They are read
-  // through a ref: the terminal effect must not restart when they change.
-  const browserPreferences = useBrowserPreferences();
-  const browserPreferencesRef = useLatest(browserPreferences);
 
   // The socket lifecycle effect only depends on the session id, so the
   // `session` object it closes over is frozen at mount time. A dead session
@@ -124,23 +114,8 @@ export function useTerminalSession({
 
     const handleLinkActivation = (_event: MouseEvent, uri: string) => {
       const display = uri.length > 40 ? `${uri.slice(0, 37)}...` : uri;
-      // The settings of the browser decide where the link opens: inside the
-      // built-in browser or outside it.
-      const target = resolveOpenTarget(uri, browserPreferencesRef.current, {
-        isRemoteSession: !!currentSession.server_id,
-      });
-      if (target === 'veron' && onOpenBrowserRef.current) {
-        onOpenBrowserRef.current(uri, currentSession.server_id || null);
-        onToastRef.current?.(`Opened in Veron Browser: ${display}`);
-      } else {
-        // Outside the built-in browser: the external Chromium, with the route
-        // of the session. Without a Chromium on the machine the link still
-        // opens, in the browser of the system.
-        openNativeBrowser(uri, { serverId: currentSession.server_id || null }).catch(() => {
-          openBrowserUrl(uri);
-        });
-        onToastRef.current?.(`Opened ${display}`);
-      }
+      openBrowserUrl(uri);
+      onToastRef.current?.(`Opened ${display}`);
     };
 
     const term = new Terminal({
@@ -565,8 +540,6 @@ export function useTerminalSession({
     searchAddonRef,
     activeProcessTitleRef,
     performPasteRef,
-    onOpenBrowserRef,
-    browserPreferencesRef,
     onToastRef,
     onActiveProcessChangeRef,
     setSearchMatchIndex,

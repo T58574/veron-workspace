@@ -201,20 +201,6 @@ impl VeronPaths {
         self.root.join("cache").join("bridge")
     }
 
-    /// The directory of the browser profiles.
-    pub fn browser_profiles(&self) -> PathBuf {
-        self.root.join("browser-profiles")
-    }
-
-    /// The profile of a machine.
-    ///
-    /// One profile per machine: the local machine included. The built-in
-    /// browser and the external Chromium of the same machine share it.
-    pub fn browser_profile(&self, server_id: Option<&str>) -> PathBuf {
-        self.browser_profiles()
-            .join(crate::browser::sanitize_profile_name(server_id))
-    }
-
     /// The settings of the app.
     pub fn settings_file(&self) -> PathBuf {
         self.root.join("settings.json")
@@ -467,24 +453,6 @@ mod tests {
         );
         assert_eq!(paths.logs_dir(), PathBuf::from("/tmp/veron/logs"));
         assert_eq!(paths.updates_dir(), PathBuf::from("/tmp/veron/updates"));
-    }
-
-    #[test]
-    fn a_machine_has_one_profile() {
-        let paths = VeronPaths::in_dir("/tmp/veron");
-
-        assert_eq!(
-            paths.browser_profile(None),
-            PathBuf::from("/tmp/veron/browser-profiles/local")
-        );
-        assert_eq!(
-            paths.browser_profile(Some("srv-1")),
-            PathBuf::from("/tmp/veron/browser-profiles/srv-1")
-        );
-        assert_eq!(
-            paths.browser_profile(Some("../../etc")),
-            PathBuf::from("/tmp/veron/browser-profiles/etc")
-        );
     }
 
     #[test]

@@ -10,7 +10,6 @@ import {
   Loader2,
   RefreshCw,
   CornerLeftUp,
-  User as UserIcon,
   HardDrive,
   Terminal,
 } from 'lucide-react';
@@ -79,34 +78,30 @@ export const FileTransferRemotePanel: React.FC<FileTransferRemotePanelProps> = (
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-veron-bg/60 p-4 space-y-3 overflow-hidden">
-      {/* Header: Title & Dynamic Server / User Selector from Veron */}
+      {/* Header: Server Selector + Quick Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2">
-          <HardDrive className="w-4 h-4 text-accent" />
-          <span className="text-xs font-bold text-veron-text uppercase tracking-wider">
-            {t.transfer.serverSide}
-          </span>
-        </div>
-
-        {/* Dynamic User Selector from Veron Data */}
-        {servers.length > 0 && (
-          <div className="flex items-center gap-1.5">
-            <UserIcon className="w-3.5 h-3.5 text-accent" />
-            <span className="text-xs font-semibold text-veron-muted">
-              {t.transfer.targetUser}
-            </span>
+        {servers.length > 0 ? (
+          <div className="flex items-center gap-2">
+            <HardDrive className="w-4 h-4 text-accent shrink-0" />
             <select
               value={selectedServerId}
               onChange={(e) => onSelectServer(e.target.value)}
-              className="px-2.5 py-1 rounded-xl bg-veron-card border border-veron-border text-xs text-veron-text font-bold focus:outline-none focus:border-accent"
+              className="px-2.5 py-1 rounded-xl bg-veron-card border border-veron-border text-xs text-veron-text font-semibold focus:outline-none focus:border-accent"
             >
               {servers.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.user})
                 </option>
               ))}
-              <option value="local">Local System</option>
+              <option value="local">Local</option>
             </select>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <HardDrive className="w-4 h-4 text-accent" />
+            <span className="text-xs font-semibold text-veron-text">
+              {t.transfer.serverSide}
+            </span>
           </div>
         )}
 

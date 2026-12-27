@@ -840,9 +840,6 @@ impl SessionManager {
                 info!("Cleaned up session process tree for {}", id);
             }
         }
-
-        // Clean up all background browser SSH SOCKS5 tunnels
-        crate::server::handlers::browser::close_all_browser_tunnels();
     }
 
     pub fn rename_session(&self, id: &str, new_name: &str) -> bool {

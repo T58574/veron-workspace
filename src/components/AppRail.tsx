@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Home,
   Settings,
-  Globe,
   Image as ImageIcon,
   Smartphone,
   FileCode2,
@@ -13,8 +12,6 @@ export type AppView = 'terminals' | 'settings' | 'captures' | 'configs';
 export interface AppRailProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
-  isBrowserOpen: boolean;
-  onToggleBrowser: () => void;
   isRemoteModalOpen: boolean;
   onToggleRemoteModal: () => void;
 }
@@ -46,25 +43,21 @@ const RailButton: React.FC<RailButtonProps> = ({ title, active, onClick, childre
 export const AppRail: React.FC<AppRailProps> = ({
   activeView,
   onSelectView,
-  isBrowserOpen,
-  onToggleBrowser,
   isRemoteModalOpen,
   onToggleRemoteModal,
 }) => {
   return (
     <aside className="w-[52px] h-full flex flex-col items-center justify-between py-3 border-r border-veron-border bg-veron-sidebar shrink-0 z-30 select-none">
-      {/* Top Group: Main Workspace Views */}
+      {/* Top Group: Main Views */}
       <div className="flex flex-col items-center gap-2">
-        {/* 1. Главная (Сессии и терминалы) */}
         <RailButton
-          title="Главная: терминалы и воркспейсы (Ctrl+`)"
+          title="Терминалы"
           active={activeView === 'terminals'}
           onClick={() => onSelectView('terminals')}
         >
           <Home className="w-[19px] h-[19px] stroke-[1.85]" />
         </RailButton>
 
-        {/* 2. Изображения (.veron/captures галерея) */}
         <RailButton
           title="Галерея снимков экрана (.veron/captures)"
           active={activeView === 'captures'}
@@ -73,9 +66,8 @@ export const AppRail: React.FC<AppRailProps> = ({
           <ImageIcon className="w-[19px] h-[19px] stroke-[1.85]" />
         </RailButton>
 
-        {/* 3. Именованные конфиги и редактор */}
         <RailButton
-          title="Конфиги и встроенный редактор"
+          title="Конфиги и редактор"
           active={activeView === 'configs'}
           onClick={() => onSelectView(activeView === 'configs' ? 'terminals' : 'configs')}
         >
@@ -83,20 +75,10 @@ export const AppRail: React.FC<AppRailProps> = ({
         </RailButton>
       </div>
 
-      {/* Bottom Group: Tools & Settings */}
+      {/* Bottom Group: Phone Remote & Settings */}
       <div className="flex flex-col items-center gap-2">
-        {/* Встроенный браузер */}
         <RailButton
-          title="Встроенный браузер (Ctrl+Shift+B)"
-          active={isBrowserOpen}
-          onClick={onToggleBrowser}
-        >
-          <Globe className="w-[19px] h-[19px] stroke-[1.85]" />
-        </RailButton>
-
-        {/* Мобильный пульт (Wi-Fi LAN) */}
-        <RailButton
-          title="Мобильный доступ по Wi-Fi (QR-код)"
+          title="Доступ с телефона (Wi-Fi QR)"
           active={isRemoteModalOpen}
           onClick={onToggleRemoteModal}
         >
@@ -105,9 +87,8 @@ export const AppRail: React.FC<AppRailProps> = ({
 
         <div className="w-5 h-[1px] bg-veron-borderSubtle my-0.5" />
 
-        {/* Настройки */}
         <RailButton
-          title="Настройки (Esc)"
+          title="Настройки"
           active={activeView === 'settings'}
           onClick={() => onSelectView(activeView === 'settings' ? 'terminals' : 'settings')}
         >

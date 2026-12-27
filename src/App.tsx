@@ -4,16 +4,13 @@ import { updateActiveState } from './services/api';
 import { TopBar } from './components/TopBar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { TerminalPane } from './components/TerminalPane';
-import { BrowserSidePanel } from './components/BrowserSidePanel';
 import { DragGhostOverlay } from './components/DragGhostOverlay';
 import { AppOverlayViews } from './components/AppOverlayViews';
 import { MobileView } from './components/MobileView';
 import { AppRail, AppView } from './components/AppRail';
 import type { SettingsTabId } from './components/settings/SettingsNav';
 import { GridLayout } from './components/GridLayout';
-import { useAppShortcuts } from './hooks/useAppShortcuts';
 import { useThemeSettings } from './hooks/useThemeSettings';
-import { useBrowserPanel } from './hooks/useBrowserPanel';
 import { usePaneDragDrop } from './hooks/usePaneDragDrop';
 import { useWorkspaceSessions } from './hooks/useWorkspaceSessions';
 
@@ -86,9 +83,7 @@ export const App: React.FC = () => {
     isAntigravityWorkspace,
     activeWorkspaceSessions,
     setWorkspaceSlots,
-    currentSlots,
     currentLayoutMode,
-    handleSetLayoutMode,
     workspaceRatios,
     updateRatio,
     resetRatio,
@@ -99,8 +94,6 @@ export const App: React.FC = () => {
     capturePathFormat,
     handleSetCapturePathFormat,
     handleSelectWorkspace,
-    handleCreateWorkspace,
-    handleDeleteWorkspace,
     handleCreateSession,
     handleCloseSession,
     handleRenameSession,
@@ -121,38 +114,10 @@ export const App: React.FC = () => {
     setActiveView,
   });
 
-  const {
-    isBrowserOpen,
-    browserWidth,
-    browserUrl,
-    browserServerId,
-    isResizingBrowser,
-    handleToggleBrowser,
-    handleStartResizeBrowser,
-    handleResizeBrowser,
-    handleUpdateUrl,
-    handleUpdateServerId,
-  } = useBrowserPanel();
-
   const { draggingSlot, dragOverSlot, handleStartDrag } = usePaneDragDrop({
     activeWsId,
     setWorkspaceSlots,
     setActivePaneIndex,
-    showToast,
-  });
-
-  useAppShortcuts({
-    activeView,
-    setActiveView,
-    activePaneIndex,
-    setActivePaneIndex,
-    maximizedPaneIndex,
-    setMaximizedPaneIndex,
-    currentSlots,
-    onSplitPane: handleSplitPane,
-    onCloseSession: handleCloseSession,
-    onToggleBrowser: () => handleToggleBrowser(),
-    onToggleRemoteModal: () => setIsRemoteModalOpen((prev) => !prev),
     showToast,
   });
 
@@ -163,12 +128,6 @@ export const App: React.FC = () => {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
-
-  const isBrowserOccluded =
-    isServerDropdownOpen ||
-    isRemoteModalOpen ||
-    isFileTransferModalOpen ||
-    activeView !== 'terminals';
 
   // Mobile View
   if (isMobile) {
@@ -240,9 +199,6 @@ export const App: React.FC = () => {
             setMaximizedPaneIndex(maximizedPaneIndex === idx ? null : idx)
           }
           onSplit={handleSplitPane}
-          onOpenBrowser={(url, serverId) => {
-            handleToggleBrowser(url, serverId ?? s?.server_id ?? null);
-          }}
           onRename={(name) => {
             if (s) handleRenameSession(s.id, name);
           }}
@@ -271,23 +227,14 @@ export const App: React.FC = () => {
         onSelectView={setActiveView}
         isRemoteModalOpen={isRemoteModalOpen}
         onToggleRemoteModal={() => setIsRemoteModalOpen(!isRemoteModalOpen)}
-        isBrowserOpen={isBrowserOpen}
-        onToggleBrowser={() => {
-          handleToggleBrowser();
-          if (activeView !== 'terminals') {
-            setActiveView('terminals');
-          }
-        }}
       />
 
-      {/* 2. Main Workspace Layout (Terminals & Grid) - Preserved when in settings or other full-screen views */}
+      {/* 2. Main Terminal Workspace Layout */}
       <div
         className="flex-1 flex flex-col min-w-0 min-h-0 bg-veron-bg relative overflow-hidden"
         style={{ display: activeView === 'terminals' ? 'flex' : 'none' }}
       >
         <TopBar
-          layoutMode={currentLayoutMode}
-          onChangeLayout={handleSetLayoutMode}
           onOpenFileTransfer={() => {
             setTransferTargetWsId(activeWsId);
             setIsFileTransferModalOpen(true);
@@ -302,49 +249,22 @@ export const App: React.FC = () => {
             setActiveView('settings');
           }}
           activeWorkspaceId={activeWsId}
-          workspaces={workspaces}
-          sessions={sessions}
-          onSelectWorkspace={handleSelectWorkspace}
-          onCreateWorkspace={handleCreateWorkspace}
-          onDeleteWorkspace={handleDeleteWorkspace}
           isSettingsView={false}
           onBackToTerminal={() => setActiveView('terminals')}
-          slots={currentSlots}
         />
 
         <UpdateBanner onToast={showToast} />
 
-        {/* Workspace Layout Container (Terminals on the left, Resizable Browser side panel on the right) */}
-        <main className="flex-1 p-2 min-h-0 min-w-0 overflow-hidden flex flex-row gap-2">
-          {/* Active Workspace Terminal Grid */}
-          <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col">
-            <GridLayout
-              layoutMode={currentLayoutMode}
-              maximizedPaneIndex={maximizedPaneIndex}
-              renderPane={renderPane}
-              panes={paneEntries}
-              ratios={workspaceRatios[activeWsId] || {}}
-              onUpdateRatio={updateRatio}
-              onResetRatio={resetRatio}
-            />
-          </div>
-
-          {/* Resizable Browser Side Panel */}
-          <BrowserSidePanel
-            isOpen={isBrowserOpen}
-            width={browserWidth}
-            url={browserUrl}
-            serverId={browserServerId}
-            isResizing={isResizingBrowser}
-            isOccluded={isBrowserOccluded}
-            onClose={() => handleToggleBrowser()}
-            onStartResize={handleStartResizeBrowser}
-            onResize={handleResizeBrowser}
-            onUpdateUrl={handleUpdateUrl}
-            onUpdateServerId={handleUpdateServerId}
-            onToast={showToast}
-            onOpenSettings={() => setActiveView('settings')}
-            activeSessionId={activeSessionId}
+        {/* Terminal Grid Container */}
+        <main className="flex-1 p-2 min-h-0 min-w-0 overflow-hidden flex flex-col">
+          <GridLayout
+            layoutMode={currentLayoutMode}
+            maximizedPaneIndex={maximizedPaneIndex}
+            renderPane={renderPane}
+            panes={paneEntries}
+            ratios={workspaceRatios[activeWsId] || {}}
+            onUpdateRatio={updateRatio}
+            onResetRatio={resetRatio}
           />
         </main>
       </div>

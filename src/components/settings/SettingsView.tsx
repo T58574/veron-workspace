@@ -4,8 +4,6 @@ import { GeneralSection } from './sections/GeneralSection';
 import { AppearanceSection } from './sections/AppearanceSection';
 import { TerminalSection } from './sections/TerminalSection';
 import { CapturesSection } from './sections/CapturesSection';
-import { ShortcutsSection } from './sections/ShortcutsSection';
-import { BrowserSection } from './sections/BrowserSection';
 import { BridgeSection } from './sections/BridgeSection';
 import { ControlSection } from './sections/ControlSection';
 import { CapturesInfo, CapturePathFormat, SystemInfo, VeronSettings } from '../../types';
@@ -52,21 +50,17 @@ const VALID_TABS = new Set<SettingsTabId>([
   'appearance',
   'terminal',
   'captures',
-  'shortcuts',
-  'browser',
   'bridge',
   'control',
 ]);
 
 const SEARCH_KEYWORD_MAP: { tab: SettingsTabId; terms: string[] }[] = [
-  { tab: 'general', terms: ['lang', 'язык', 'cwd', 'папк'] },
+  { tab: 'general', terms: ['lang', 'язык', 'cwd', 'папк', 'logs', 'логи', 'tunnel', 'туннель'] },
   { tab: 'appearance', terms: ['theme', 'тем', 'color', 'цвет', 'font', 'шрифт', 'accent'] },
   { tab: 'terminal', terms: ['sound', 'звук', 'bell', 'колокол', 'аудио'] },
   { tab: 'captures', terms: ['captur', 'screen', 'скрин', 'сним', 'clean', 'очист'] },
-  { tab: 'shortcuts', terms: ['short', 'key', 'клавиш', 'горяч', 'alt', 'ctrl'] },
-  { tab: 'browser', terms: ['browser', 'браузер', 'url', 'ссылк', 'веб', 'web', 'socks', 'proxy', 'прокси', 'cookie', 'кэш'] },
-  { tab: 'bridge', terms: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'groq', 'mind'] },
-  { tab: 'control', terms: ['control', 'управлен', 'mcp', 'playwright', 'cdp', 'клик', 'мышь', 'agent', 'агент'] },
+  { tab: 'bridge', terms: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'mind'] },
+  { tab: 'control', terms: ['control', 'управлен', 'mcp', 'playwright', 'cdp', 'клик', 'мышь', 'agent', 'агент', 'overlay', 'apps'] },
 ];
 
 const SectionHeader: React.FC<{ title: string; subtitle?: string }> = ({ title, subtitle }) => (
@@ -248,15 +242,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
             )}
-
-            {activeTab === 'shortcuts' && (
-              <div className="space-y-6">
-                <SectionHeader title={t.settings.nav.shortcuts} subtitle={t.settings.shortcuts.desc} />
-                <ShortcutsSection />
-              </div>
-            )}
-
-            {activeTab === 'browser' && <BrowserSection onToast={onToast} />}
 
             {activeTab === 'bridge' && (
               <div className="space-y-6">

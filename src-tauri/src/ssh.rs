@@ -91,6 +91,7 @@ impl SshOptions {
     /// *before* the destination host. OpenSSH does not permute arguments,
     /// so appending them after the host would turn them into the remote
     /// command and the forward would never come up.
+    #[allow(dead_code)]
     pub fn socks_forward(local_port: u16) -> Self {
         Self {
             batch_mode: true,

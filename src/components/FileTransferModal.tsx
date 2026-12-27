@@ -18,6 +18,12 @@ import { FileTransferRemotePanel, ServerFileItem } from './FileTransferRemotePan
 import { useLatest } from '../hooks/useLatest';
 import { useServers } from '../hooks/useServers';
 import { loadServers } from '../services/serverRegistry';
+import {
+  getCachedDirectory,
+  getLastFileTransferState,
+  invalidateCachedDirectory,
+  setCachedDirectory,
+} from '../utils/fileTransferCache';
 
 interface FileTransferModalProps {
   isOpen: boolean;
@@ -84,57 +90,91 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
   const activeWorkspaceIdRef = useLatest(activeWorkspaceId);
 
   // -------------------------------------------------------------------------
-  // 2. Load Directory Contents (Remote Server over SSH or Local Fallback)
+  // 2. Load Directory Contents with Stale-While-Revalidate Cache
   // -------------------------------------------------------------------------
-  const loadServerDirectory = useCallback(async (serverId: string, targetPath: string) => {
-    if (!targetPath) return;
-    setIsLoadingServer(true);
-    setServerError(null);
-    try {
-      const res = await listServerFs(targetPath, serverId === 'local' ? undefined : serverId);
-      setServerFiles(res.entries || []);
-      setServerCurrentPath(res.current_path);
-      setServerParentPath(res.parent_path || null);
-      setPathInput(res.current_path);
-    } catch (e: unknown) {
-      setServerError(e instanceof Error ? e.message : 'Failed to load directory contents from server');
-    } finally {
-      setIsLoadingServer(false);
-    }
-  }, []);
+  const loadServerDirectory = useCallback(
+    async (serverId: string, targetPath: string, force = false) => {
+      if (!targetPath) return;
+
+      const cached = getCachedDirectory(serverId, targetPath);
+      if (cached) {
+        setServerFiles(cached.listing.entries);
+        setServerCurrentPath(cached.listing.currentPath);
+        setServerParentPath(cached.listing.parentPath);
+        setPathInput(cached.listing.currentPath);
+        setServerError(null);
+        if (!force && cached.isFresh) {
+          setIsLoadingServer(false);
+          return;
+        }
+      }
+
+      setIsLoadingServer(true);
+      if (!cached) setServerError(null);
+      try {
+        const res = await listServerFs(targetPath, serverId === 'local' ? undefined : serverId);
+        const entries = res.entries || [];
+        const parentPath = res.parent_path || null;
+        setCachedDirectory(serverId, targetPath, {
+          entries,
+          currentPath: res.current_path,
+          parentPath,
+        });
+        setServerFiles(entries);
+        setServerCurrentPath(res.current_path);
+        setServerParentPath(parentPath);
+        setPathInput(res.current_path);
+        setServerError(null);
+      } catch (e: unknown) {
+        if (!cached) {
+          setServerError(
+            e instanceof Error ? e.message : 'Failed to load directory contents from server'
+          );
+        }
+      } finally {
+        setIsLoadingServer(false);
+      }
+    },
+    []
+  );
 
   // -------------------------------------------------------------------------
-  // 1. Initial Load: Retrieve Real Server Connections from Local Veron
+  // 1. Initial Load: Restore Last Server/Path Instantly from Cache
   // -------------------------------------------------------------------------
   useEffect(() => {
     if (!isOpen) return;
 
     let isMounted = true;
-    setIsLoadingServer(true);
     setServerError(null);
+
+    const last = getLastFileTransferState();
 
     loadServers()
       .then((srvList) => {
         if (!isMounted) return;
 
         if (srvList && srvList.length > 0) {
-          // Pick first configured server
-          const activeSrv = srvList[0];
+          const remembered = last.serverId
+            ? srvList.find((s) => s.id === last.serverId)
+            : undefined;
+          const activeSrv = remembered || srvList[0];
           setSelectedServerId(activeSrv.id);
-          const initialDir = activeSrv.default_cwd || (activeSrv.user === 'root' ? '/root' : `/home/${activeSrv.user}`);
+          const initialDir =
+            last.getPathForServer(activeSrv.id) ||
+            activeSrv.default_cwd ||
+            (activeSrv.user === 'root' ? '/root' : `/home/${activeSrv.user}`);
           setServerCurrentPath(initialDir);
           setPathInput(initialDir);
-          loadServerDirectory(activeSrv.id, initialDir);
+          void loadServerDirectory(activeSrv.id, initialDir);
         } else {
-          // Fallback if no remote servers are configured in Veron
           setSelectedServerId('local');
           const activeWs =
             workspacesRef.current.find((w) => w.id === activeWorkspaceIdRef.current) ||
             workspacesRef.current[0];
-          const fallbackPath = activeWs?.path || '/';
+          const fallbackPath = last.getPathForServer('local') || activeWs?.path || '/';
           setServerCurrentPath(fallbackPath);
           setPathInput(fallbackPath);
-          loadServerDirectory('local', fallbackPath);
+          void loadServerDirectory('local', fallbackPath);
         }
       })
       .catch((err: unknown) => {
@@ -150,20 +190,24 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
 
   const handleSelectServer = (srvId: string) => {
     setSelectedServerId(srvId);
+    const last = getLastFileTransferState();
     if (srvId === 'local') {
-      const p = workspaces[0]?.path || '/';
+      const p = last.getPathForServer('local') || workspaces[0]?.path || '/';
       setServerCurrentPath(p);
       setPathInput(p);
-      loadServerDirectory('local', p);
+      void loadServerDirectory('local', p);
       return;
     }
 
     const srv = servers.find((s) => s.id === srvId);
     if (srv) {
-      const targetDir = srv.default_cwd || (srv.user === 'root' ? '/root' : `/home/${srv.user}`);
+      const targetDir =
+        last.getPathForServer(srv.id) ||
+        srv.default_cwd ||
+        (srv.user === 'root' ? '/root' : `/home/${srv.user}`);
       setServerCurrentPath(targetDir);
       setPathInput(targetDir);
-      loadServerDirectory(srv.id, targetDir);
+      void loadServerDirectory(srv.id, targetDir);
     }
   };
 
@@ -205,11 +249,19 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
         type: 'success',
         message: `Folder "${name}" created on server`,
       });
-      // Optimistically add new folder to list immediately
-      setServerFiles((prev) => [
-        { name, is_dir: true, size: 0, modified_ms: Date.now() },
-        ...prev.filter((f) => f.name !== name),
-      ]);
+      // Optimistically add new folder to list immediately & refresh cache
+      setServerFiles((prev) => {
+        const next = [
+          { name, is_dir: true, size: 0, modified_ms: Date.now() },
+          ...prev.filter((f) => f.name !== name),
+        ];
+        setCachedDirectory(selectedServerId, serverCurrentPath, {
+          entries: next,
+          currentPath: serverCurrentPath,
+          parentPath: serverParentPath,
+        });
+        return next;
+      });
     } catch (e: any) {
       setServerError(e.message || 'Failed to create folder');
     }
@@ -233,8 +285,16 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
         type: 'success',
         message: `Deleted "${itemName}" on server`,
       });
-      // Optimistically remove item from list immediately
-      setServerFiles((prev) => prev.filter((f) => f.name !== itemName));
+      // Optimistically remove item from list & update cache
+      setServerFiles((prev) => {
+        const next = prev.filter((f) => f.name !== itemName);
+        setCachedDirectory(selectedServerId, serverCurrentPath, {
+          entries: next,
+          currentPath: serverCurrentPath,
+          parentPath: serverParentPath,
+        });
+        return next;
+      });
     } catch (e: any) {
       setServerError(e.message || 'Failed to delete item');
     }
@@ -394,17 +454,24 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
           size: item.size,
           modified_ms: Date.now(),
         }));
+      invalidateCachedDirectory(selectedServerId, serverCurrentPath);
       if (nonArchiveItems.length > 0) {
         setServerFiles((prev) => {
           const names = new Set(nonArchiveItems.map((n) => n.name));
-          return [...nonArchiveItems, ...prev.filter((p) => !names.has(p.name))];
+          const next = [...nonArchiveItems, ...prev.filter((p) => !names.has(p.name))];
+          setCachedDirectory(selectedServerId, serverCurrentPath, {
+            entries: next,
+            currentPath: serverCurrentPath,
+            parentPath: serverParentPath,
+          });
+          return next;
         });
       }
 
       // If archives were unpacked, refresh to discover extracted items
       if (totalFilesExtracted > 0) {
         setTimeout(() => {
-          loadServerDirectory(selectedServerId, serverCurrentPath);
+          void loadServerDirectory(selectedServerId, serverCurrentPath, true);
         }, 300);
       }
     } catch (e: any) {
@@ -431,30 +498,19 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
         className="w-full max-w-6xl bg-veron-card border border-veron-border rounded-2xl shadow-pop flex flex-col overflow-hidden h-[92vh] max-h-[860px] animate-dialog-in will-change-transform"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ================================================================= */}
-        {/* MODAL HEADER                                                      */}
-        {/* ================================================================= */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-veron-border bg-veron-cardHeader shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-accent/15 text-accent shadow-sm">
-              <FolderSync className="w-5 h-5 stroke-[2.5]" />
+        {/* MODAL HEADER */}
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-veron-border bg-veron-cardHeader shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="p-1.5 rounded-lg bg-accent/15 text-accent">
+              <FolderSync className="w-4 h-4 stroke-[2.2]" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-veron-text">
-                  {t.transfer.modalTitle}
-                </h2>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-accent/20 text-accent font-mono font-semibold">
-                  Windows ⇄ Linux VPS
-                </span>
-              </div>
-              <p className="text-xs text-veron-muted mt-0.5">
-                {t.transfer.modalSubtitle}
-              </p>
-            </div>
+            <h2 className="text-sm font-semibold text-veron-text tracking-tight">
+              {t.topbar.fileTransfer}
+            </h2>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-veron-muted hover:text-veron-text hover:bg-veron-hover transition-colors press-scale"
           >
@@ -498,7 +554,10 @@ export const FileTransferModal: React.FC<FileTransferModalProps> = ({
             onOpenFolder={handleOpenFolder}
             onCreateFolder={handleCreateFolder}
             onDeleteServerItem={handleDeleteServerItem}
-            onRefresh={() => loadServerDirectory(selectedServerId, serverCurrentPath)}
+            onRefresh={() => {
+              invalidateCachedDirectory(selectedServerId, serverCurrentPath);
+              void loadServerDirectory(selectedServerId, serverCurrentPath, true);
+            }}
             onCdInTerminal={onRunTerminalCommand ? handleCdInTerminal : undefined}
             onClearError={() => setServerError(null)}
           />

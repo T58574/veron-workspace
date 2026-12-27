@@ -457,48 +457,6 @@ fn test_archive_build_and_extract() {
 }
 
 #[tokio::test]
-async fn test_open_browser_unsupported_protocol() {
-    use super::handlers::browser::{open_browser_handler, OpenBrowserPayload};
-
-    let session_manager = Arc::new(SessionManager::new());
-    let state = AppState::for_test(session_manager);
-
-    let payload = OpenBrowserPayload {
-        url: Some("ftp://example.com/file.txt".to_string()),
-        server_id: None,
-        proxy_port: None,
-    };
-
-    let res = open_browser_handler(State(state), Json(payload)).await;
-    assert!(res.is_err());
-    let err = res.err().unwrap();
-    assert_eq!(err.status, StatusCode::BAD_REQUEST);
-    assert!(err.message.contains("Only http:// and https://"));
-}
-
-#[test]
-fn test_open_browser_url_normalization() {
-    use super::handlers::browser::normalize_browser_url;
-
-    assert_eq!(
-        normalize_browser_url(Some("localhost:3000")).unwrap(),
-        "http://localhost:3000"
-    );
-    assert_eq!(
-        normalize_browser_url(Some("127.0.0.1:8080/health")).unwrap(),
-        "http://127.0.0.1:8080/health"
-    );
-    assert_eq!(
-        normalize_browser_url(Some("example.com")).unwrap(),
-        "https://example.com"
-    );
-    assert_eq!(
-        normalize_browser_url(None).unwrap(),
-        "https://www.google.com"
-    );
-}
-
-#[tokio::test]
 async fn test_static_file_handler_referer_proxy_is_disabled() {
     use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
     use axum::response::IntoResponse;
@@ -526,88 +484,6 @@ async fn test_static_file_handler_referer_proxy_is_disabled() {
     .into_response();
 
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn test_browser_test_page_handler() {
-    use super::handlers::browser::browser_test_page_handler;
-    use axum::http::Uri;
-
-    let uri: Uri = "/api/browser/test?q=hello".parse().unwrap();
-    let resp = browser_test_page_handler(uri).await;
-    assert_eq!(resp.status(), axum::http::StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
-        .await
-        .unwrap();
-    let body_str = String::from_utf8_lossy(&body);
-    assert!(body_str.contains("Veron Browser Verification Suite"));
-    assert!(body_str.contains("q=hello"));
-}
-
-#[test]
-fn test_tracker_detection_filter() {
-    use super::handlers::browser::stealth::is_tracker_or_telemetry;
-
-    let tracker1 = reqwest::Url::parse("https://www.google-analytics.com/analytics.js").unwrap();
-    let tracker2 = reqwest::Url::parse("https://mc.yandex.ru/metrika/tag.js").unwrap();
-    let tracker3 = reqwest::Url::parse("https://stats.googletagmanager.com/gtm.js").unwrap();
-    let tracker4 = reqwest::Url::parse("https://api.amplitude.com/2/httpapi").unwrap();
-
-    let safe1 = reqwest::Url::parse("https://www.google.com/search?q=rust").unwrap();
-    let safe2 = reqwest::Url::parse("https://github.com/torvalds/linux").unwrap();
-    let safe3 = reqwest::Url::parse("https://duckduckgo.com/").unwrap();
-
-    assert!(is_tracker_or_telemetry(&tracker1));
-    assert!(is_tracker_or_telemetry(&tracker2));
-    assert!(is_tracker_or_telemetry(&tracker3));
-    assert!(is_tracker_or_telemetry(&tracker4));
-
-    assert!(!is_tracker_or_telemetry(&safe1));
-    assert!(!is_tracker_or_telemetry(&safe2));
-    assert!(!is_tracker_or_telemetry(&safe3));
-}
-
-#[tokio::test]
-async fn test_browser_proxy_blocks_tracker_with_no_content() {
-    use super::handlers::browser::browser_proxy_handler;
-    use axum::http::{Method, StatusCode, Uri};
-    use axum::response::IntoResponse;
-
-    let session_manager = Arc::new(SessionManager::new());
-    let state = AppState::for_test(session_manager);
-
-    let uri: Uri = "/api/browser/proxy?url=https://www.google-analytics.com/analytics.js"
-        .parse()
-        .unwrap();
-    let resp = browser_proxy_handler(
-        State(state),
-        uri,
-        Method::GET,
-        axum::http::HeaderMap::new(),
-        axum::body::Bytes::new(),
-    )
-    .await
-    .into_response();
-
-    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-}
-
-#[test]
-fn test_stealth_script_content_verification() {
-    use super::handlers::browser::stealth::build_stealth_script;
-
-    let script = build_stealth_script("https://example.com/test", Some("srv-vps"), None);
-    assert!(script.contains("RTCPeerConnection"));
-    assert!(script.contains("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"));
-    assert!(script.contains("Win32"));
-    assert!(script.contains("en-US"));
-    assert!(script.contains("ANGLE (Intel, Intel(R) UHD Graphics"));
-    assert!(script.contains("Date.prototype.getTimezoneOffset"));
-    assert!(script.contains("UTC"));
-    assert!(script.contains("top"));
-    assert!(script.contains("frameElement"));
-    assert!(script.contains("[native code]"));
-    assert!(script.contains("Navigator.prototype"));
 }
 
 #[test]
@@ -798,22 +674,6 @@ async fn test_lan_toggle_works_when_bound_to_lan_address() {
         .await
         .expect("toggle must work");
     assert!(after.enabled);
-}
-
-#[test]
-fn test_browser_url_scheme_allowlist() {
-    use crate::browser::is_allowed_browser_url;
-
-    assert!(is_allowed_browser_url("https://example.com/path"));
-    assert!(is_allowed_browser_url("http://127.0.0.1:3000"));
-    assert!(is_allowed_browser_url("HTTPS://EXAMPLE.COM"));
-    assert!(!is_allowed_browser_url("file:///etc/passwd"));
-    assert!(!is_allowed_browser_url("javascript:alert(1)"));
-    assert!(!is_allowed_browser_url(
-        "data:text/html,<script>alert(1)</script>"
-    ));
-    assert!(!is_allowed_browser_url(""));
-    assert!(!is_allowed_browser_url("https://example.com/\nnewline"));
 }
 
 // ---------------------------------------------------------------------------
