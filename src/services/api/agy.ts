@@ -92,11 +92,15 @@ export interface AgyTelemetryResponse {
 
 export async function fetchAgyTelemetry(options: {
   serverId?: string | null;
+  cwd?: string | null;
+  conversationId?: string | null;
   includeQuota?: boolean;
   force?: boolean;
 } = {}): Promise<AgyTelemetryResponse> {
   const params = new URLSearchParams();
   if (options.serverId) params.set('server_id', options.serverId);
+  if (options.cwd) params.set('cwd', options.cwd);
+  if (options.conversationId) params.set('conversation_id', options.conversationId);
   if (options.includeQuota) params.set('include_quota', 'true');
   if (options.force) params.set('force', 'true');
   const qs = params.toString();

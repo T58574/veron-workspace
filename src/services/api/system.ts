@@ -226,6 +226,54 @@ export async function openLogsFolder(): Promise<void> {
   });
 }
 
+export interface DiagnosticLogEntry {
+  ts: string;
+  level: string;
+  target: string;
+  message: string;
+}
+
+export interface SystemLogsResponse {
+  entries: DiagnosticLogEntry[];
+  count: number;
+  path?: string | null;
+}
+
+export async function fetchSystemLogs(options: {
+  lines?: number;
+  level?: 'all' | 'info' | 'warn' | 'error';
+  q?: string;
+} = {}): Promise<SystemLogsResponse> {
+  const params = new URLSearchParams();
+  if (options.lines) params.set('lines', String(options.lines));
+  if (options.level && options.level !== 'all') params.set('level', options.level);
+  if (options.q?.trim()) params.set('q', options.q.trim());
+  const qs = params.toString();
+  return apiJson<SystemLogsResponse>(`/api/system/logs${qs ? `?${qs}` : ''}`, {
+    errorMessage: 'Failed to fetch diagnostic logs',
+  });
+}
+
+let lastClientLogSentAt = 0;
+export function reportClientLog(
+  level: 'info' | 'warn' | 'error',
+  source: string,
+  message: string
+): void {
+  const now = Date.now();
+  if (now - lastClientLogSentAt < 500) return;
+  lastClientLogSentAt = now;
+  void fetchWithTimeout(
+    `${API_BASE}/api/system/logs/client`,
+    {
+      method: 'POST',
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ level, source, message: message.slice(0, 1500) }),
+    },
+    3000
+  ).catch(() => {});
+}
+
 export async function requestShutdown(saveSnapshot = true): Promise<void> {
   await apiJson('/api/system/shutdown', {
     method: 'POST',

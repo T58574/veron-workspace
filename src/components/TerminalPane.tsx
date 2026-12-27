@@ -23,7 +23,6 @@ export interface TerminalPaneProps {
   onClose: () => void;
   onMaximize: () => void;
   onSplit: () => void;
-  onOpenBrowser?: (url?: string, serverId?: string | null) => void;
   onRename?: (newName: string) => void;
   onStatusChange?: (sessionId: string, status: IndicatorStatus) => void;
   onActiveProcessChange?: (sessionId: string, activeProcess: string | null) => void;
@@ -49,7 +48,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onClose,
   onMaximize,
   onSplit,
-  onOpenBrowser,
   onRename,
   onStatusChange,
   onActiveProcessChange,
@@ -156,7 +154,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     fontFamily,
     lineHeight,
     containerRef,
-    onOpenBrowser,
     onToast,
     performPasteRef,
     openSearch,
@@ -254,7 +251,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         isAntigravity={isAntigravity}
         isDragOver={isDragOver}
         onSplit={onSplit}
-        onOpenBrowser={onOpenBrowser ? () => onOpenBrowser() : undefined}
       />
     );
   }
@@ -397,6 +393,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       {/* Slim Context & Quota Telemetry Scale (weekly limits on hover) */}
       <TerminalQuotaBar
         serverId={session.server_id ?? null}
+        cwd={session.cwd}
         enabled={isAgyTelemetryRelevant}
         isActive={isActive}
       />

@@ -231,6 +231,9 @@ pub struct VeronSettings {
     /// JPEG quality for control screenshots (30..=95).
     #[serde(default = "default_control_screenshot_quality")]
     pub control_screenshot_quality: u8,
+    /// Show native click-through on-screen agent activity indicator while Agent Control is acting.
+    #[serde(default = "default_true")]
+    pub control_overlay_enabled: bool,
 }
 
 impl Default for VeronSettings {
@@ -255,6 +258,7 @@ impl Default for VeronSettings {
             control_browser_cdp_port: None,
             control_screenshot_max_width: default_control_screenshot_max_width(),
             control_screenshot_quality: default_control_screenshot_quality(),
+            control_overlay_enabled: true,
         }
     }
 }

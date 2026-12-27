@@ -1,9 +1,18 @@
-import React, { useState } from 'react';
-import { Check, Save, RefreshCw, FolderOpen, Power, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Check, Copy, FolderOpen, Power, RefreshCw, Save, ScrollText, ShieldCheck, X } from 'lucide-react';
 import { SettingRow } from '../ui/SettingRow';
 import { SettingToggle } from '../ui/SettingToggle';
 import { CapturePathFormat, SystemInfo, VeronSettings } from '../../../types';
-import { checkForUpdates, openLogsFolder, requestShutdown } from '../../../services/api';
+import {
+  checkForUpdates,
+  DiagnosticLogEntry,
+  fetchReverseTunnelState,
+  fetchSystemLogs,
+  openLogsFolder,
+  requestShutdown,
+  ReverseTunnelStateResponse,
+  toggleReverseTunnelState,
+} from '../../../services/api';
 import { useI18n } from '../../../i18n';
 
 interface GeneralSectionProps {
@@ -35,6 +44,51 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateCheckMsg, setUpdateCheckMsg] = useState<string | null>(null);
   const [confirmingQuit, setConfirmingQuit] = useState(false);
+  const [tunnelState, setTunnelState] = useState<ReverseTunnelStateResponse | null>(null);
+  const [tunnelBusy, setTunnelBusy] = useState(false);
+
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logLevel, setLogLevel] = useState<'all' | 'warn' | 'error'>('all');
+  const [logQuery, setLogQuery] = useState('');
+  const [logEntries, setLogEntries] = useState<DiagnosticLogEntry[]>([]);
+
+  const loadDiagnosticLogs = useCallback(
+    async (level: 'all' | 'warn' | 'error' = logLevel, q: string = logQuery) => {
+      setLogsLoading(true);
+      try {
+        const res = await fetchSystemLogs({ lines: 200, level, q });
+        setLogEntries(res.entries || []);
+      } catch {
+        onToast?.(language === 'ru' ? 'Не удалось загрузить логи' : 'Failed to load diagnostic logs');
+      } finally {
+        setLogsLoading(false);
+      }
+    },
+    [logLevel, logQuery, language, onToast]
+  );
+
+  useEffect(() => {
+    void fetchReverseTunnelState()
+      .then((res) => setTunnelState(res))
+      .catch(() => {});
+  }, []);
+
+  const handleToggleTunnel = async () => {
+    if (tunnelBusy) return;
+    setTunnelBusy(true);
+    try {
+      const updated = await toggleReverseTunnelState();
+      setTunnelState(updated);
+      onToast?.(
+        updated.enabled ? t.settings.bridge.tunnelEnabledToast : t.settings.bridge.tunnelDisabledToast
+      );
+    } catch {
+      onToast?.(t.settings.bridge.tunnelError);
+    } finally {
+      setTunnelBusy(false);
+    }
+  };
 
   const handleSaveCwd = async () => {
     const val = cwdInput.trim();
@@ -207,6 +261,18 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  const next = !logsOpen;
+                  setLogsOpen(next);
+                  if (next) void loadDiagnosticLogs(logLevel, logQuery);
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-veron-elevated border border-veron-border hover:border-veron-borderHover text-veron-text text-xs font-medium transition-colors"
+              >
+                <ScrollText className="w-3.5 h-3.5 text-veron-muted" />
+                <span>{language === 'ru' ? 'Логи' : 'Logs'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={handleOpenLogs}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-veron-elevated border border-veron-border hover:border-veron-borderHover text-veron-text text-xs font-medium transition-colors"
               >
@@ -214,6 +280,131 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
                 <span>{t.settings.general.openLogsBtn}</span>
               </button>
             </div>
+          </SettingRow>
+
+          {logsOpen && (
+            <div className="py-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-lg bg-veron-elevated border border-veron-border p-0.5 text-[11px]">
+                  {(['all', 'warn', 'error'] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => {
+                        setLogLevel(lvl);
+                        void loadDiagnosticLogs(lvl, logQuery);
+                      }}
+                      className={`px-2 py-0.5 rounded-md uppercase font-mono transition-colors ${
+                        logLevel === lvl
+                          ? 'bg-accent text-accent-fg font-semibold'
+                          : 'text-veron-muted hover:text-veron-text'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5 flex-1 max-w-xs">
+                  <input
+                    type="text"
+                    value={logQuery}
+                    onChange={(e) => setLogQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void loadDiagnosticLogs(logLevel, logQuery);
+                    }}
+                    placeholder={language === 'ru' ? 'Фильтр...' : 'Filter...'}
+                    className="v-input flex-1 text-xs py-1 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void loadDiagnosticLogs(logLevel, logQuery)}
+                    disabled={logsLoading}
+                    className="p-1.5 rounded-lg bg-veron-elevated border border-veron-border text-veron-muted hover:text-veron-text"
+                    title={language === 'ru' ? 'Обновить' : 'Refresh'}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${logsLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = logEntries
+                        .map((e) => `${e.ts} [${e.level}] ${e.target}: ${e.message}`)
+                        .join('\n');
+                      void navigator.clipboard.writeText(text).then(() => {
+                        onToast?.(language === 'ru' ? 'Логи скопированы' : 'Logs copied');
+                      });
+                    }}
+                    disabled={logEntries.length === 0}
+                    className="p-1.5 rounded-lg bg-veron-elevated border border-veron-border text-veron-muted hover:text-veron-text disabled:opacity-40"
+                    title={language === 'ru' ? 'Копировать' : 'Copy'}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogsOpen(false)}
+                    className="p-1.5 rounded-lg bg-veron-elevated border border-veron-border text-veron-muted hover:text-veron-text"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-60 overflow-y-auto custom-scrollbar rounded-xl bg-veron-bg border border-veron-border p-2.5 font-mono text-[11px] leading-relaxed space-y-1">
+                {logEntries.length === 0 ? (
+                  <div className="text-center text-veron-faint py-4">
+                    {logsLoading
+                      ? (language === 'ru' ? 'Загрузка...' : 'Loading...')
+                      : (language === 'ru' ? 'Записей нет' : 'No log entries')}
+                  </div>
+                ) : (
+                  logEntries.map((entry, idx) => (
+                    <div key={`${entry.ts}-${idx}`} className="flex items-start gap-2 break-all">
+                      <span className="text-veron-faint shrink-0">{entry.ts.slice(11, 19)}</span>
+                      <span
+                        className={`shrink-0 font-semibold ${
+                          entry.level === 'ERROR'
+                            ? 'text-veron-danger'
+                            : entry.level === 'WARN'
+                              ? 'text-veron-warning'
+                              : 'text-veron-muted'
+                        }`}
+                      >
+                        {entry.level}
+                      </span>
+                      <span className="text-veron-text">{entry.message}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          <SettingRow
+            label={
+              tunnelState?.enabled
+                ? t.remoteModal.tunnelStatusEnabled
+                : t.remoteModal.tunnelStatusDisabled
+            }
+            description={
+              !tunnelState || tunnelState.configured_count === 0
+                ? t.remoteModal.tunnelNoServersDesc
+                : tunnelState.enabled
+                  ? t.remoteModal.tunnelActiveDesc
+                      .replace('{active}', String(tunnelState.active_count))
+                      .replace('{configured}', String(tunnelState.configured_count))
+                  : t.remoteModal.tunnelDisabledDesc
+            }
+          >
+            <SettingToggle
+              checked={Boolean(tunnelState?.enabled)}
+              disabled={
+                tunnelBusy ||
+                (tunnelState !== null && tunnelState.configured_count === 0 && !tunnelState.enabled)
+              }
+              onChange={() => void handleToggleTunnel()}
+              label={t.remoteModal.tunnelStatusEnabled}
+            />
           </SettingRow>
 
           <SettingRow

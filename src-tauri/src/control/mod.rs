@@ -1,9 +1,11 @@
 //! Agent PC Control subsystem: screen capture, window management, SendInput,
 //! global emergency kill-switch, JSONL audit log, and managed Chromium CDP.
 
+pub mod batch;
 pub mod browser_cdp;
 pub mod input;
 pub mod ocr;
+pub mod overlay;
 pub mod screen;
 pub mod sense;
 pub mod uia;
@@ -146,6 +148,7 @@ pub struct ControlStatusDto {
     pub kill_hotkey_error: Option<String>,
     pub screenshot_max_width: u32,
     pub screenshot_quality: u8,
+    pub overlay_enabled: bool,
     pub browser_path: Option<String>,
     pub browser_cdp_port: Option<u16>,
     pub is_active_recently: bool,
@@ -178,7 +181,9 @@ pub struct ControlManager {
 
 impl ControlManager {
     pub fn new(manager: Arc<SessionManager>) -> Arc<Self> {
-        let initial_hotkey = manager.get_settings().control_kill_hotkey;
+        let initial_settings = manager.get_settings();
+        let initial_hotkey = initial_settings.control_kill_hotkey;
+        overlay::set_enabled(initial_settings.control_overlay_enabled);
         let audit_path = manager.paths().control_audit_file();
         let (kill_tx, _) = watch::channel(0u64);
         let (hotkey_tx, _) = watch::channel(initial_hotkey);
@@ -287,6 +292,7 @@ impl ControlManager {
 
         let next = self.kill_tx.borrow().wrapping_add(1);
         let _ = self.kill_tx.send(next);
+        overlay::set_off();
         input::release_all_inputs();
         self.record_audit("kill_switch", true, source);
         tracing::warn!(source = %source, generation = next, "Agent control kill-switch activated");
@@ -311,6 +317,13 @@ impl ControlManager {
         let ts_ms = Utc::now().timestamp_millis();
         if allowed {
             self.last_action_ts.store(ts_ms, Ordering::Relaxed);
+            if !matches!(
+                action,
+                "kill_switch" | "settings_update" | "release_all" | "browser_stop"
+            ) && self.manager.get_settings().control_overlay_enabled
+            {
+                overlay::pulse_active(overlay::DEFAULT_ACTIVE_TTL_MS, None);
+            }
         }
         let entry = ControlAuditEntry {
             ts_ms,
@@ -385,6 +398,7 @@ impl ControlManager {
             kill_hotkey_error: hk_err,
             screenshot_max_width: s.control_screenshot_max_width.clamp(640, 3840),
             screenshot_quality: s.control_screenshot_quality.clamp(30, 95),
+            overlay_enabled: s.control_overlay_enabled,
             browser_path: s.control_browser_path,
             browser_cdp_port: s.control_browser_cdp_port,
             is_active_recently,
@@ -398,6 +412,7 @@ impl ControlManager {
         let next = self.kill_tx.borrow().wrapping_add(1);
         let _ = self.kill_tx.send(next);
         let _ = self.hotkey_tx.send(None);
+        overlay::set_off();
         input::release_all_inputs();
         browser_cdp::stop_managed_browser_sync(self);
     }

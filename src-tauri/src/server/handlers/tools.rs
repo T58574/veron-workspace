@@ -326,3 +326,133 @@ pub async fn exec_command_handler(Json(payload): Json<ExecPayload>) -> impl Into
             .into_response(),
     }
 }
+
+#[derive(Deserialize)]
+pub struct ReadLinesPayload {
+    pub path: String,
+    #[serde(default)]
+    pub start: Option<usize>,
+    #[serde(default)]
+    pub end: Option<usize>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
+/// POST /api/fs/read-lines — Native UTF-8 line-range file reader (avoids PowerShell overhead).
+pub async fn read_file_lines_handler(Json(payload): Json<ReadLinesPayload>) -> impl IntoResponse {
+    let raw_path = payload.path.trim();
+    if raw_path.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": "path must not be empty" })),
+        )
+            .into_response();
+    }
+
+    let resolved = {
+        let p = std::path::PathBuf::from(raw_path);
+        if p.is_absolute() {
+            p
+        } else if let Some(base) = payload
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            std::path::Path::new(base).join(p)
+        } else {
+            p
+        }
+    };
+
+    let start = payload.start.unwrap_or(1).max(1);
+    if let Some(end) = payload.end {
+        if end < start {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "error": format!("end ({}) must be >= start ({})", end, start)
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    let path_for_task = resolved.clone();
+    let end_opt = payload.end;
+    let res =
+        tokio::task::spawn_blocking(move || -> Result<serde_json::Value, (StatusCode, String)> {
+            let meta = std::fs::metadata(&path_for_task).map_err(|_| {
+                (
+                    StatusCode::NOT_FOUND,
+                    format!("FILE_NOT_FOUND: {}", path_for_task.display()),
+                )
+            })?;
+            if !meta.is_file() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!("Not a regular file: {}", path_for_task.display()),
+                ));
+            }
+            const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
+            if meta.len() > MAX_READ_BYTES {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    format!(
+                        "File exceeds 16 MiB limit ({} bytes): {}",
+                        meta.len(),
+                        path_for_task.display()
+                    ),
+                ));
+            }
+
+            let bytes = std::fs::read(&path_for_task).map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Read error: {}", e),
+                )
+            })?;
+            let text = String::from_utf8_lossy(&bytes);
+            let lines: Vec<&str> = text.lines().collect();
+            let total_lines = lines.len();
+            let actual_end = end_opt.unwrap_or(total_lines).min(total_lines);
+
+            let mut out = String::new();
+            let mut truncated = false;
+            if start <= actual_end {
+                for idx in start..=actual_end {
+                    let formatted = format!("{}| {}\n", idx, lines[idx - 1]);
+                    if out.len() + formatted.len() > MAX_EXEC_OUTPUT_BYTES {
+                        out.push_str("...[output truncated]\n");
+                        truncated = true;
+                        break;
+                    }
+                    out.push_str(&formatted);
+                }
+            }
+
+            Ok(serde_json::json!({
+                "ok": true,
+                "path": path_for_task.to_string_lossy(),
+                "total_lines": total_lines,
+                "start": start,
+                "end": actual_end,
+                "truncated": truncated,
+                "content": out,
+            }))
+        })
+        .await;
+
+    match res {
+        Ok(Ok(val)) => (StatusCode::OK, Json(val)).into_response(),
+        Ok(Err((code, err))) => {
+            (code, Json(serde_json::json!({ "ok": false, "error": err }))).into_response()
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": format!("Read task failed: {}", err) })),
+        )
+            .into_response(),
+    }
+}

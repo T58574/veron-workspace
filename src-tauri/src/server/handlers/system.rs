@@ -265,14 +265,18 @@ pub async fn toggle_lan_handler(
             let mut ips: Vec<std::net::Ipv4Addr> = Vec::new();
             for iface in interfaces {
                 if let Ok(ip) = iface.ip.parse::<std::net::Ipv4Addr>() {
-                    if !ip.is_loopback() && !ip.is_unspecified() && !ips.contains(&ip) {
+                    if !ip.is_loopback()
+                        && !ip.is_unspecified()
+                        && !ip.is_link_local()
+                        && !ips.contains(&ip)
+                    {
                         ips.push(ip);
                     }
                 }
             }
             if ips.is_empty() {
                 if let Ok(ip) = primary_ip.parse::<std::net::Ipv4Addr>() {
-                    if !ip.is_loopback() && !ip.is_unspecified() {
+                    if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
                         ips.push(ip);
                     }
                 }
@@ -412,6 +416,55 @@ pub async fn open_logs_folder_handler(
     Ok(Json(serde_json::json!({ "opened": true })))
 }
 
+#[derive(Deserialize, Default)]
+pub struct SystemLogsQuery {
+    #[serde(default)]
+    pub lines: Option<usize>,
+    #[serde(default)]
+    pub level: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
+}
+
+/// GET /api/system/logs?lines=200&level=all|info|warn|error&q=...
+pub async fn get_system_logs_handler(
+    axum::extract::Query(params): axum::extract::Query<SystemLogsQuery>,
+) -> Json<serde_json::Value> {
+    let (entries, path) = crate::logging::query_logs(
+        params.lines.unwrap_or(200),
+        params.level.as_deref(),
+        params.q.as_deref(),
+    );
+    Json(serde_json::json!({
+        "entries": entries,
+        "count": entries.len(),
+        "path": path,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct ClientLogPayload {
+    #[serde(default = "default_client_level")]
+    pub level: String,
+    #[serde(default)]
+    pub source: String,
+    pub message: String,
+}
+
+fn default_client_level() -> String {
+    "error".to_string()
+}
+
+/// POST /api/system/logs/client — Record frontend runtime errors into the desktop diagnostic log.
+pub async fn post_client_log_handler(
+    Json(payload): Json<ClientLogPayload>,
+) -> Json<serde_json::Value> {
+    if !payload.message.trim().is_empty() {
+        crate::logging::record_client_log(&payload.level, &payload.source, &payload.message);
+    }
+    Json(serde_json::json!({ "ok": true }))
+}
+
 pub async fn shutdown_server_handler(
     State(state): State<AppState>,
     payload: Option<Json<ShutdownPayload>>,
@@ -522,12 +575,4 @@ fn async_stream_ndjson(
     futures::stream::unfold(stream_rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))
     })
-}
-
-pub async fn gui_bridge_state_handler(
-    State(state): State<AppState>,
-    Json(payload): Json<crate::browser::BrowserState>,
-) -> StatusCode {
-    *state.browser_state.write() = payload;
-    StatusCode::NO_CONTENT
 }

@@ -3,8 +3,10 @@
 //! and pixel diffing — all guarded by Veron Bearer auth, Agent Control
 //! capability toggles, global kill-switch, and audit logging.
 
+use crate::control::batch::{run_batch, BatchStep};
 use crate::control::input::{mouse_click_with_mods, send_hotkey, MouseButton};
 use crate::control::ocr::{find_text_rect, recognize_frame};
+use crate::control::overlay;
 use crate::control::sense::{build_sense, click_mark, SenseRequest};
 use crate::control::uia::{
     dump_ui_tree, format_compact, ui_click_by_id, ui_click_live, ui_set_value,
@@ -13,12 +15,12 @@ use crate::control::vision::{
     capture_rect, find_template_in_frame, record_diff_baseline, snap_diff,
 };
 use crate::control::window_ops::{
-    get_window_rect, is_readonly_window_op, launch_app, resolve_hwnd, virtual_screen_rect,
-    window_op,
+    get_window_rect, is_readonly_window_op, launch_app, resolve_hwnd, validate_launch_target,
+    virtual_screen_rect, window_op,
 };
 use crate::server::{AppState, VeronError};
 use axum::{extract::State, response::IntoResponse, Json};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -981,4 +983,234 @@ pub async fn click_and_diff_handler(
         );
     }
     Ok(Json(val))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BatchPayload {
+    pub steps: Vec<BatchStep>,
+    #[serde(default)]
+    pub keep_going: bool,
+    #[serde(default)]
+    pub return_delta: bool,
+    #[serde(default)]
+    pub window: Option<String>,
+    #[serde(default)]
+    pub hwnd: Option<i64>,
+}
+
+/// POST /api/control/batch — Execute a conditional sequence of desktop control steps.
+pub async fn batch_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<BatchPayload>,
+) -> Result<impl IntoResponse, VeronError> {
+    state
+        .control
+        .ensure_screen_allowed()
+        .map_err(VeronError::forbidden)?;
+    state
+        .control
+        .ensure_input_allowed()
+        .map_err(VeronError::forbidden)?;
+
+    let t0 = Instant::now();
+    let step_count = payload.steps.len();
+    let data_dir = state.manager.paths().root().to_path_buf();
+    let kill_rx = state.control.subscribe_kill();
+
+    let (results, delta) = tokio::task::spawn_blocking(move || {
+        let stop_on_error = !payload.keep_going;
+        let res = run_batch(payload.steps, stop_on_error, &data_dir, &kill_rx)?;
+        let delta_val = if payload.return_delta {
+            let req = SenseRequest {
+                window: payload.window,
+                hwnd: payload.hwnd,
+                diff: true,
+                include_windows: false,
+                ..Default::default()
+            };
+            build_sense(&req).ok().map(|s| {
+                json!({
+                    "hwnd": s.hwnd,
+                    "title": s.title,
+                    "delta": s.delta,
+                    "digest": s.digest,
+                })
+            })
+        } else {
+            None
+        };
+        Ok::<_, String>((res, delta_val))
+    })
+    .await
+    .map_err(|e| VeronError::internal(format!("Batch task failed: {}", e)))?
+    .map_err(VeronError::bad_request)?;
+
+    let ok_all = results.iter().all(|r| r.ok);
+    state.control.record_audit(
+        "batch",
+        true,
+        &format!("steps={} ok={}", step_count, ok_all),
+    );
+    Ok(Json(json!({
+        "ok": ok_all,
+        "results": results,
+        "delta": delta,
+        "elapsed_ms": t0.elapsed().as_millis() as u64,
+    })))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppAliasEntry {
+    pub alias: String,
+    pub target: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveAppsPayload {
+    pub apps: Vec<AppAliasEntry>,
+}
+
+/// GET /api/control/apps — Read `<data_dir>/apps.json` alias definitions.
+pub async fn get_apps_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let apps_path = state.manager.paths().root().join("apps.json");
+    let mut entries: Vec<AppAliasEntry> = Vec::new();
+    if let Ok(raw) = std::fs::read_to_string(&apps_path) {
+        if let Ok(map) = serde_json::from_str::<serde_json::Map<String, Value>>(&raw) {
+            for (alias, val) in map {
+                if let Some(target) = val.as_str() {
+                    entries.push(AppAliasEntry {
+                        alias,
+                        target: target.to_string(),
+                        args: Vec::new(),
+                        cwd: None,
+                    });
+                } else if let Some(obj) = val.as_object() {
+                    if let Some(target) = obj
+                        .get("path")
+                        .or_else(|| obj.get("target"))
+                        .and_then(|v| v.as_str())
+                    {
+                        let args = obj
+                            .get("args")
+                            .and_then(|v| v.as_array())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|i| i.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let cwd = obj.get("cwd").and_then(|v| v.as_str()).map(str::to_string);
+                        entries.push(AppAliasEntry {
+                            alias,
+                            target: target.to_string(),
+                            args,
+                            cwd,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    entries.sort_by_key(|a| a.alias.to_lowercase());
+    Json(json!({
+        "apps": entries,
+        "path": apps_path.to_string_lossy(),
+    }))
+}
+
+/// POST /api/control/apps — Validate and atomically save `<data_dir>/apps.json`.
+pub async fn save_apps_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<SaveAppsPayload>,
+) -> Result<impl IntoResponse, VeronError> {
+    let mut map = serde_json::Map::new();
+    for item in payload.apps {
+        let alias = item.alias.trim().to_string();
+        if alias.is_empty() || alias.chars().any(|c| c.is_control()) {
+            return Err(VeronError::bad_request("App alias cannot be empty"));
+        }
+        let target = validate_launch_target(&item.target).map_err(VeronError::bad_request)?;
+        let cwd = item
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if item.args.is_empty() && cwd.is_none() {
+            map.insert(alias, Value::String(target));
+        } else {
+            let mut obj = serde_json::Map::new();
+            obj.insert("path".to_string(), Value::String(target));
+            if !item.args.is_empty() {
+                obj.insert(
+                    "args".to_string(),
+                    Value::Array(item.args.into_iter().map(Value::String).collect()),
+                );
+            }
+            if let Some(c) = cwd {
+                obj.insert("cwd".to_string(), Value::String(c));
+            }
+            map.insert(alias, Value::Object(obj));
+        }
+    }
+
+    let apps_path = state.manager.paths().root().join("apps.json");
+    if let Some(parent) = apps_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let body = serde_json::to_string_pretty(&Value::Object(map))
+        .map_err(|e| VeronError::internal(e.to_string()))?;
+    let tmp_path = apps_path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, body.as_bytes())
+        .map_err(|e| VeronError::internal(format!("Failed to write apps.json: {}", e)))?;
+    std::fs::rename(&tmp_path, &apps_path)
+        .map_err(|e| VeronError::internal(format!("Failed to replace apps.json: {}", e)))?;
+
+    state
+        .control
+        .record_audit("settings_update", true, "apps.json updated");
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct OverlayControlPayload {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub ttl_ms: Option<u64>,
+}
+
+/// GET /api/control/overlay — Read on-screen agent indicator status.
+pub async fn get_overlay_handler() -> impl IntoResponse {
+    Json(overlay::get_status())
+}
+
+/// POST /api/control/overlay — Pulse or hide on-screen agent indicator.
+pub async fn set_overlay_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<OverlayControlPayload>,
+) -> impl IntoResponse {
+    match payload
+        .mode
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("off") | Some("hide") => overlay::set_off(),
+        _ => {
+            if state.manager.get_settings().control_overlay_enabled {
+                overlay::pulse_active(
+                    payload.ttl_ms.unwrap_or(overlay::DEFAULT_ACTIVE_TTL_MS),
+                    payload.label.as_deref(),
+                );
+            }
+        }
+    }
+    Json(overlay::get_status())
 }

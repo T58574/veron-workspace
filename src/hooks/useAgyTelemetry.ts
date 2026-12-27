@@ -19,6 +19,8 @@ const HOVER_STALE_MS = 60_000;
 const MANUAL_COOLDOWN_MS = 5_000;
 
 interface StoreEntry {
+  serverId: string;
+  cwd?: string;
   state: AgyTelemetryState;
   listeners: Set<() => void>;
   inFlight: boolean;
@@ -39,10 +41,12 @@ function defaultState(): AgyTelemetryState {
   };
 }
 
-function getOrCreateStore(key: string): StoreEntry {
+function getOrCreateStore(key: string, serverId: string, cwd?: string): StoreEntry {
   let entry = stores.get(key);
   if (!entry) {
     entry = {
+      serverId,
+      cwd,
       state: defaultState(),
       listeners: new Set(),
       inFlight: false,
@@ -51,6 +55,8 @@ function getOrCreateStore(key: string): StoreEntry {
       visibilityListener: null,
     };
     stores.set(key, entry);
+  } else {
+    entry.cwd = cwd;
   }
   return entry;
 }
@@ -83,7 +89,8 @@ async function pollStore(
 
   try {
     const res = await fetchAgyTelemetry({
-      serverId: key === 'local' ? 'local' : key,
+      serverId: entry.serverId,
+      cwd: entry.cwd,
       includeQuota: wantQuota,
       force: Boolean(options.force),
     });
@@ -156,15 +163,21 @@ function stopPollingIfUnused(entry: StoreEntry) {
  * Multiple terminal panes connected to the same server share one polling loop
  * and one backend TTL cache.
  */
-export function useAgyTelemetry(serverId: string | null | undefined, enabled: boolean) {
-  const key = serverId?.trim() || 'local';
+export function useAgyTelemetry(
+  serverId: string | null | undefined,
+  enabled: boolean,
+  cwd?: string | null
+) {
+  const srvKey = serverId?.trim() || 'local';
+  const normalizedCwd = cwd?.trim() || undefined;
+  const key = normalizedCwd ? `${srvKey}::${normalizedCwd}` : srvKey;
   const [snapshot, setSnapshot] = useState<AgyTelemetryState>(() =>
     stores.get(key)?.state ?? defaultState()
   );
 
   useEffect(() => {
     if (!enabled) return;
-    const entry = getOrCreateStore(key);
+    const entry = getOrCreateStore(key, srvKey, normalizedCwd);
     const sync = () => setSnapshot(entry.state);
     entry.listeners.add(sync);
     sync();
@@ -174,7 +187,7 @@ export function useAgyTelemetry(serverId: string | null | undefined, enabled: bo
       entry.listeners.delete(sync);
       stopPollingIfUnused(entry);
     };
-  }, [key, enabled]);
+  }, [key, srvKey, normalizedCwd, enabled]);
 
   const refreshIfStaleOnHover = useCallback(() => {
     if (!enabled) return;

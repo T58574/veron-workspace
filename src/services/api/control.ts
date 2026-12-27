@@ -51,6 +51,7 @@ export interface ControlStatusResponse {
   kill_hotkey_error: string | null;
   screenshot_max_width: number;
   screenshot_quality: number;
+  overlay_enabled: boolean;
   browser_path: string | null;
   browser_cdp_port: number | null;
   is_active_recently: boolean;
@@ -69,6 +70,19 @@ export interface UpdateControlSettingsPayload {
   browser_cdp_port?: number | null;
   screenshot_max_width?: number;
   screenshot_quality?: number;
+  overlay_enabled?: boolean;
+}
+
+export interface AppAliasEntry {
+  alias: string;
+  target: string;
+  args: string[];
+  cwd?: string | null;
+}
+
+export interface ControlAppsResponse {
+  apps: AppAliasEntry[];
+  path: string;
 }
 
 export interface ControlAuditEntry {
@@ -192,4 +206,18 @@ export async function provisionServerControl(
       errorMessage: 'Failed to provision agent MCP config',
     }
   );
+}
+
+export async function fetchControlApps(): Promise<ControlAppsResponse> {
+  return apiJson<ControlAppsResponse>('/api/control/apps', {
+    errorMessage: 'Failed to fetch app aliases',
+  });
+}
+
+export async function saveControlApps(apps: AppAliasEntry[]): Promise<{ ok: boolean }> {
+  return apiJson<{ ok: boolean }>('/api/control/apps', {
+    method: 'POST',
+    body: { apps },
+    errorMessage: 'Failed to save app aliases',
+  });
 }

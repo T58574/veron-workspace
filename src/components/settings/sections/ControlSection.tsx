@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  AppWindow,
   CheckCircle2,
   Copy,
+  Eye,
   Globe,
   Monitor,
   MousePointerClick,
   OctagonX,
+  Plus,
   RefreshCw,
   ScrollText,
   Server,
@@ -19,16 +22,19 @@ import { SettingToggle } from '../ui/SettingToggle';
 import { useI18n } from '../../../i18n';
 import { useServers } from '../../../hooks/useServers';
 import {
+  AppAliasEntry,
   ControlAuditEntry,
   ControlMode,
   ControlStatusResponse,
   RemoteControlStatusResponse,
   UpdateControlSettingsPayload,
   clearControlAudit,
+  fetchControlApps,
   fetchControlAudit,
   fetchControlStatus,
   fetchServerControlStatus,
   provisionServerControl,
+  saveControlApps,
   startManagedBrowser,
   stopManagedBrowser,
   triggerControlPanic,
@@ -70,6 +76,11 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
   const [audit, setAudit] = useState<ControlAuditEntry[]>([]);
   const [browserBusy, setBrowserBusy] = useState(false);
 
+  const [apps, setApps] = useState<AppAliasEntry[]>([]);
+  const [newAlias, setNewAlias] = useState('');
+  const [newTarget, setNewTarget] = useState('');
+  const [appsSaving, setAppsSaving] = useState(false);
+
   const [selectedServerId, setSelectedServerId] = useState('');
   const [remoteStatus, setRemoteStatus] = useState<RemoteControlStatusResponse | null>(null);
   const [remoteLoading, setRemoteLoading] = useState(false);
@@ -87,10 +98,15 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
 
   const loadAll = useCallback(async () => {
     try {
-      const [s, a] = await Promise.all([fetchControlStatus(), fetchControlAudit(40)]);
+      const [s, a, appRes] = await Promise.all([
+        fetchControlStatus(),
+        fetchControlAudit(40),
+        fetchControlApps().catch(() => ({ apps: [], path: '' })),
+      ]);
       setStatus(s);
       setCustomBrowserPath(s.browser_path ?? '');
       setAudit(a.entries ?? []);
+      setApps(appRes.apps ?? []);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : ct.errorGeneric);
@@ -217,6 +233,42 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
       setAudit([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : ct.errorGeneric);
+    }
+  };
+
+  const handleAddAppAlias = async () => {
+    const alias = newAlias.trim();
+    const target = newTarget.trim();
+    if (!alias || !target) return;
+    const next = [
+      ...apps.filter((a) => a.alias.toLowerCase() !== alias.toLowerCase()),
+      { alias, target, args: [] },
+    ];
+    setAppsSaving(true);
+    try {
+      await saveControlApps(next);
+      setApps(next);
+      setNewAlias('');
+      setNewTarget('');
+      onToast?.(ct.savedToast);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ct.errorGeneric);
+    } finally {
+      setAppsSaving(false);
+    }
+  };
+
+  const handleDeleteAppAlias = async (alias: string) => {
+    const next = apps.filter((a) => a.alias !== alias);
+    setAppsSaving(true);
+    try {
+      await saveControlApps(next);
+      setApps(next);
+      onToast?.(ct.savedToast);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : ct.errorGeneric);
+    } finally {
+      setAppsSaving(false);
     }
   };
 
@@ -350,6 +402,23 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
           <SettingToggle
             checked={status?.browser_enabled ?? false}
             onChange={(val) => void applyPatch({ browser_enabled: val })}
+            color="accent"
+          />
+        </div>
+
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <Eye className="w-4 h-4 text-veron-muted mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-veron-text">On-screen activity indicator</div>
+              <div className="text-xs text-veron-muted mt-0.5">
+                Show a click-through indicator pill on screen while the agent controls PC (hidden from screenshots)
+              </div>
+            </div>
+          </div>
+          <SettingToggle
+            checked={status?.overlay_enabled ?? true}
+            onChange={(val) => void applyPatch({ overlay_enabled: val })}
             color="accent"
           />
         </div>
@@ -700,6 +769,68 @@ export const ControlSection: React.FC<ControlSectionProps> = ({ onToast }) => {
             </div>
           </div>
         )}
+      </SettingCard>
+
+      {/* App Launch Aliases (apps.json) */}
+      <SettingCard
+        icon={<AppWindow className="w-4 h-4" />}
+        title="App Launch Aliases (apps.json)"
+        description="Short names for instant native launch via pc_launch without PowerShell."
+      >
+        <div className="space-y-3">
+          {apps.length > 0 && (
+            <div className="divide-y divide-veron-borderSubtle rounded-xl border border-veron-borderSubtle bg-veron-elevated overflow-hidden">
+              {apps.map((item) => (
+                <div
+                  key={item.alias}
+                  className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono font-semibold text-accent shrink-0">
+                      {item.alias}
+                    </span>
+                    <span className="font-mono text-veron-muted truncate">{item.target}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={appsSaving}
+                    onClick={() => void handleDeleteAppAlias(item.alias)}
+                    className="p-1 rounded text-veron-faint hover:text-veron-danger transition-colors shrink-0"
+                    title="Delete alias"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr_auto] gap-2">
+            <input
+              type="text"
+              value={newAlias}
+              onChange={(e) => setNewAlias(e.target.value)}
+              placeholder="obs"
+              className="v-input text-xs font-mono"
+            />
+            <input
+              type="text"
+              value={newTarget}
+              onChange={(e) => setNewTarget(e.target.value)}
+              placeholder="C:\Program Files\obs-studio\bin\64bit\obs64.exe"
+              className="v-input text-xs font-mono"
+            />
+            <button
+              type="button"
+              disabled={appsSaving || !newAlias.trim() || !newTarget.trim()}
+              onClick={() => void handleAddAppAlias()}
+              className="v-btn-accent inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add
+            </button>
+          </div>
+        </div>
       </SettingCard>
 
       {/* Audit Log */}

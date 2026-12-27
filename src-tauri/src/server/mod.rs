@@ -13,7 +13,7 @@ mod tests;
 
 pub use network::get_network_interfaces;
 
-use crate::browser::{BrowserEvent, BrowserState};
+use crate::browser::BrowserEvent;
 use crate::session::SessionManager;
 use axum::{
     body::Bytes,
@@ -24,7 +24,6 @@ use axum::{
     routing::{any, delete, get, post},
     Json, Router,
 };
-use parking_lot::RwLock;
 use rust_embed::RustEmbed;
 use std::sync::Arc;
 use tao::event_loop::EventLoopProxy;
@@ -40,7 +39,6 @@ pub struct AppState {
     pub port: u16,
     pub auth_token: Arc<String>,
     pub browser_proxy: Option<EventLoopProxy<BrowserEvent>>,
-    pub browser_state: Arc<RwLock<BrowserState>>,
     pub lan_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// Address the HTTP server is initially bound to.
     pub bind_addr: std::net::IpAddr,
@@ -62,15 +60,6 @@ impl AppState {
     /// address at startup, or capable of dynamically binding LAN interfaces on demand).
     pub fn is_lan_capable(&self) -> bool {
         true
-    }
-
-    /// True when either an in-process GUI or a detached GUI bridge client is attached.
-    pub fn has_gui(&self) -> bool {
-        self.browser_proxy.is_some()
-            || self
-                .gui_bridge_clients
-                .load(std::sync::atomic::Ordering::Relaxed)
-                > 0
     }
 
     /// Dispatches a `BrowserEvent` to either the in-process event loop or the attached GUI bridge.
@@ -111,7 +100,6 @@ impl AppState {
             port: DEFAULT_PORT,
             auth_token: Arc::new(token.to_string()),
             browser_proxy: None,
-            browser_state: Arc::new(RwLock::new(BrowserState::default())),
             lan_enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             bind_addr: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             lan_shutdown: Arc::new(parking_lot::Mutex::new(None)),
@@ -319,6 +307,14 @@ pub fn create_router(state: AppState) -> Router {
             post(handlers::system::show_window_handler),
         )
         .route(
+            "/api/system/logs",
+            get(handlers::system::get_system_logs_handler),
+        )
+        .route(
+            "/api/system/logs/client",
+            post(handlers::system::post_client_log_handler),
+        )
+        .route(
             "/api/system/logs/open",
             post(handlers::system::open_logs_folder_handler),
         )
@@ -334,10 +330,6 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/gui-bridge/events",
             get(handlers::system::gui_bridge_events_handler),
-        )
-        .route(
-            "/api/gui-bridge/state",
-            post(handlers::system::gui_bridge_state_handler),
         )
         // Auto-updater routes
         .route(
@@ -479,6 +471,10 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/api/fs/mkdir", post(handlers::files::fs_mkdir_handler))
         .route("/api/fs/delete", delete(handlers::files::fs_delete_handler))
+        .route(
+            "/api/fs/read-lines",
+            post(handlers::tools::read_file_lines_handler),
+        )
         // Developer tools routes
         .route(
             "/api/ports",
@@ -577,39 +573,6 @@ pub fn create_router(state: AppState) -> Router {
             post(handlers::system::toggle_reverse_tunnel_handler),
         )
         // Native child WebView2 routes
-        .route(
-            "/api/browser/native/show",
-            post(handlers::browser::show_native_browser_handler),
-        )
-        .route(
-            "/api/browser/native/hide",
-            post(handlers::browser::hide_native_browser_handler),
-        )
-        .route(
-            "/api/browser/native/bounds",
-            post(handlers::browser::bounds_native_browser_handler),
-        )
-        .route(
-            "/api/browser/native/navigate",
-            post(handlers::browser::navigate_native_browser_handler),
-        )
-        .route(
-            "/api/browser/native/action",
-            post(handlers::browser::action_native_browser_handler),
-        )
-        .route(
-            "/api/browser/native/state",
-            get(handlers::browser::state_native_browser_handler),
-        )
-        .route(
-            "/api/browser/downloads/open",
-            post(handlers::browser::open_downloads_folder_handler),
-        )
-        // Companion Browser launcher and side panel proxy routes
-        .route(
-            "/api/browser/open",
-            post(handlers::browser::open_browser_handler),
-        )
         .route("/api/browser/proxy", any(disabled_browser_proxy_handler))
         // Antigravity CLI (agy 1.6.0+) live theme sync & cached telemetry/quota
         .route(
@@ -705,6 +668,20 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/control/click-and-diff",
             post(handlers::control_vision::click_and_diff_handler),
+        )
+        .route(
+            "/api/control/batch",
+            post(handlers::control_vision::batch_handler),
+        )
+        .route(
+            "/api/control/apps",
+            get(handlers::control_vision::get_apps_handler)
+                .post(handlers::control_vision::save_apps_handler),
+        )
+        .route(
+            "/api/control/overlay",
+            get(handlers::control_vision::get_overlay_handler)
+                .post(handlers::control_vision::set_overlay_handler),
         )
         .route(
             "/api/control/input",

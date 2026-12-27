@@ -54,6 +54,8 @@ pub struct UpdateControlSettingsPayload {
     pub screenshot_max_width: Option<u32>,
     #[serde(default)]
     pub screenshot_quality: Option<u8>,
+    #[serde(default)]
+    pub overlay_enabled: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -250,6 +252,10 @@ pub async fn update_control_settings_handler(
     }
     if let Some(q) = payload.screenshot_quality {
         settings.control_screenshot_quality = q.clamp(30, 95);
+    }
+    if let Some(overlay) = payload.overlay_enabled {
+        settings.control_overlay_enabled = overlay;
+        crate::control::overlay::set_enabled(overlay);
     }
 
     let next_hotkey = settings.control_kill_hotkey.clone();

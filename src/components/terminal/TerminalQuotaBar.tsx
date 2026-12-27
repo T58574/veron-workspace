@@ -15,6 +15,7 @@ import {
 
 interface TerminalQuotaBarProps {
   serverId?: string | null;
+  cwd?: string | null;
   enabled: boolean;
   isActive: boolean;
 }
@@ -45,12 +46,13 @@ function toneTextClass(tone: MeterTone): string {
 
 export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
   serverId,
+  cwd,
   enabled,
   isActive,
 }) => {
   const { t, language } = useI18n();
   const { context, groups, isRefreshing, refreshIfStaleOnHover, forceRefresh } =
-    useAgyTelemetry(serverId, enabled);
+    useAgyTelemetry(serverId, enabled, cwd);
 
   const [isHovered, setIsHovered] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
