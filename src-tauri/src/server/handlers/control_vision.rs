@@ -1184,6 +1184,8 @@ pub struct OverlayControlPayload {
     pub label: Option<String>,
     #[serde(default)]
     pub ttl_ms: Option<u64>,
+    #[serde(default)]
+    pub edge: Option<bool>,
 }
 
 /// GET /api/control/overlay — Read on-screen agent indicator status.
@@ -1196,6 +1198,9 @@ pub async fn set_overlay_handler(
     State(state): State<AppState>,
     Json(payload): Json<OverlayControlPayload>,
 ) -> impl IntoResponse {
+    if let Some(edge) = payload.edge {
+        overlay::set_edge(edge);
+    }
     match payload
         .mode
         .as_deref()

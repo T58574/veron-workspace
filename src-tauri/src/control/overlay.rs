@@ -21,6 +21,7 @@ pub enum OverlayMode {
 #[derive(Debug, Clone, Serialize)]
 pub struct OverlayStatus {
     pub enabled: bool,
+    pub edge: bool,
     pub mode: OverlayMode,
     pub visible: bool,
     pub label: String,
@@ -30,6 +31,7 @@ pub struct OverlayStatus {
 #[derive(Debug, Clone)]
 struct OverlayInner {
     enabled: bool,
+    edge: bool,
     mode: OverlayMode,
     label: String,
     until_ms: u64,
@@ -40,6 +42,7 @@ impl Default for OverlayInner {
     fn default() -> Self {
         Self {
             enabled: true,
+            edge: true,
             mode: OverlayMode::Off,
             label: String::new(),
             until_ms: 0,
@@ -70,6 +73,11 @@ pub fn set_enabled(enabled: bool) {
         st.until_ms = 0;
         st.label.clear();
     }
+}
+
+pub fn set_edge(edge: bool) {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    st.edge = edge;
 }
 
 pub fn set_off() {
@@ -144,6 +152,7 @@ pub fn get_status() -> OverlayStatus {
     let mode = effective_mode(&st, now);
     OverlayStatus {
         enabled: st.enabled,
+        edge: st.edge,
         mode,
         visible: mode != OverlayMode::Off,
         label: if mode == OverlayMode::Off {
@@ -180,7 +189,7 @@ mod win {
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetSystemMetrics, PeekMessageW,
         RegisterClassExW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage,
         UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTTRANSPARENT, HWND_TOPMOST, MSG, PM_REMOVE,
-        SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
+        SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
         WDA_EXCLUDEFROMCAPTURE, WM_NCHITTEST, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
@@ -577,6 +586,125 @@ mod win {
         surface.present(hwnd, dst_x, dst_y);
     }
 
+    fn render_edge_strips(
+        edges: &[HWND; 4], // top, bottom, left, right
+        mode: OverlayMode,
+        t_sec: f32,
+        edge_cache: &mut [Option<DibSurface>; 4],
+    ) {
+        let monitors = crate::control::screen::list_monitors().unwrap_or_default();
+        let mon = monitors
+            .iter()
+            .find(|m| m.is_primary)
+            .or_else(|| monitors.first());
+        let (mx, my, mw, mh, scale) = match mon {
+            Some(m) => (
+                m.x,
+                m.y,
+                m.width.max(640),
+                m.height.max(480),
+                m.scale_factor.max(1.0) as f32,
+            ),
+            None => (
+                0,
+                0,
+                unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640),
+                unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(480),
+                1.0,
+            ),
+        };
+
+        let thick = (18.0 * scale).round() as i32;
+        let (col, base_a) = match mode {
+            OverlayMode::Active => {
+                let w = 0.5 + 0.5 * (t_sec * 2.8).sin();
+                (
+                    (lerp(0.20, 0.55, w), lerp(0.78, 0.90, w), lerp(0.45, 0.98, w)),
+                    lerp(0.16, 0.30, w),
+                )
+            }
+            OverlayMode::Cooldown => {
+                let raw = 0.5 + 0.5 * (t_sec * 14.0).sin();
+                let w = raw * raw * (3.0 - 2.0 * raw);
+                (
+                    (lerp(0.84, 1.0, w), lerp(0.42, 0.78, w), lerp(0.05, 0.22, w)),
+                    lerp(0.08, 0.44, w),
+                )
+            }
+            OverlayMode::Off => ((0.0, 0.0, 0.0), 0.0),
+        };
+
+        let specs = [
+            (mx, my, mw, thick, 0),              // top
+            (mx, my + mh - thick, mw, thick, 1), // bottom
+            (mx, my, thick, mh, 2),              // left
+            (mx + mw - thick, my, thick, mh, 3), // right
+        ];
+
+        for (i, &(sx, sy, sw, sh, dir)) in specs.iter().enumerate() {
+            if edges[i].is_null() {
+                continue;
+            }
+            let need_new = match &edge_cache[i] {
+                Some(s) => s.w != sw || s.h != sh,
+                None => true,
+            };
+            if need_new {
+                edge_cache[i] = DibSurface::new(sw, sh);
+            }
+            let Some(surf) = edge_cache[i].as_mut() else {
+                continue;
+            };
+            let px = surf.pixels_mut();
+            let sw_u = sw as usize;
+            let sh_u = sh as usize;
+            let thick_f = thick.max(1) as f32;
+            for y in 0..sh_u {
+                for x in 0..sw_u {
+                    let d = match dir {
+                        0 => y as f32 / thick_f,
+                        1 => (sh_u - 1 - y) as f32 / thick_f,
+                        2 => x as f32 / thick_f,
+                        _ => (sw_u - 1 - x) as f32 / thick_f,
+                    };
+                    let fall = (1.0 - d).clamp(0.0, 1.0);
+                    let a = (fall * fall * base_a).clamp(0.0, 1.0);
+                    let pr = (col.0 * a * 255.0).round() as u32;
+                    let pg = (col.1 * a * 255.0).round() as u32;
+                    let pb = (col.2 * a * 255.0).round() as u32;
+                    let pa = (a * 255.0).round() as u32;
+                    px[y * sw_u + x] = (pa << 24) | (pr << 16) | (pg << 8) | pb;
+                }
+            }
+            surf.present(edges[i], sx, sy);
+        }
+    }
+
+    fn create_overlay_hwnd(class_name: &[u16], title: &[u16], hinst: HINSTANCE) -> HWND {
+        let ex_style =
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        unsafe {
+            let hwnd = CreateWindowExW(
+                ex_style,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                hinst,
+                ptr::null(),
+            );
+            if !hwnd.is_null() {
+                SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
+            hwnd
+        }
+    }
+
     fn run_overlay_loop() {
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -602,34 +730,22 @@ mod win {
             RegisterClassExW(&wc);
         }
 
-        let ex_style =
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        let hwnd = unsafe {
-            CreateWindowExW(
-                ex_style,
-                class_name.as_ptr(),
-                title.as_ptr(),
-                WS_POPUP,
-                0,
-                0,
-                10,
-                10,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                hinst,
-                ptr::null(),
-            )
-        };
+        let hwnd = create_overlay_hwnd(&class_name, &title, hinst);
         if hwnd.is_null() {
             return;
         }
-        unsafe {
-            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        }
+        let edge_hwnds = [
+            create_overlay_hwnd(&class_name, &title, hinst),
+            create_overlay_hwnd(&class_name, &title, hinst),
+            create_overlay_hwnd(&class_name, &title, hinst),
+            create_overlay_hwnd(&class_name, &title, hinst),
+        ];
 
         let font = create_font(14);
         let mut surface_cache: Option<DibSurface> = None;
+        let mut edge_cache: [Option<DibSurface>; 4] = [None, None, None, None];
         let mut visible = false;
+        let mut edges_visible = false;
         let start = Instant::now();
 
         loop {
@@ -642,7 +758,7 @@ mod win {
             }
 
             let now = now_ms();
-            let (mode, label) = {
+            let (mode, label, edge) = {
                 let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
                 let eff = effective_mode(&st, now);
                 if eff == OverlayMode::Off && st.mode != OverlayMode::Off {
@@ -650,7 +766,7 @@ mod win {
                     st.until_ms = 0;
                     st.label.clear();
                 }
-                (eff, st.label.clone())
+                (eff, st.label.clone(), st.edge)
             };
 
             if mode == OverlayMode::Off {
@@ -660,15 +776,26 @@ mod win {
                     }
                     visible = false;
                 }
+                if edges_visible {
+                    for &eh in &edge_hwnds {
+                        if !eh.is_null() {
+                            unsafe {
+                                ShowWindow(eh, SW_HIDE);
+                            }
+                        }
+                    }
+                    edges_visible = false;
+                }
                 std::thread::sleep(Duration::from_millis(120));
                 continue;
             }
 
+            let t_sec = start.elapsed().as_secs_f32();
             render_pill(
                 hwnd,
                 mode,
                 &label,
-                start.elapsed().as_secs_f32(),
+                t_sec,
                 &mut surface_cache,
                 font,
             );
@@ -688,6 +815,38 @@ mod win {
                 visible = true;
             }
 
+            if edge {
+                render_edge_strips(&edge_hwnds, mode, t_sec, &mut edge_cache);
+                if !edges_visible {
+                    for &eh in &edge_hwnds {
+                        if !eh.is_null() {
+                            unsafe {
+                                ShowWindow(eh, SW_SHOWNOACTIVATE);
+                                SetWindowPos(
+                                    eh,
+                                    HWND_TOPMOST,
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                                );
+                            }
+                        }
+                    }
+                    edges_visible = true;
+                }
+            } else if edges_visible {
+                for &eh in &edge_hwnds {
+                    if !eh.is_null() {
+                        unsafe {
+                            ShowWindow(eh, SW_HIDE);
+                        }
+                    }
+                }
+                edges_visible = false;
+            }
+
             let sleep_ms = if mode == OverlayMode::Cooldown {
                 40
             } else {
@@ -705,11 +864,17 @@ mod tests {
     #[test]
     fn overlay_state_respects_enable_and_off() {
         set_enabled(true);
+        set_edge(true);
         pulse_active(5000, Some("Testing"));
         let st = get_status();
         assert!(st.enabled);
+        assert!(st.edge);
         assert_eq!(st.mode, OverlayMode::Active);
         assert_eq!(st.label, "Testing");
+
+        set_edge(false);
+        assert!(!get_status().edge);
+        set_edge(true);
 
         set_off();
         assert_eq!(get_status().mode, OverlayMode::Off);
