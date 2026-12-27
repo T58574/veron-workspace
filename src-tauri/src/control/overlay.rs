@@ -189,9 +189,10 @@ mod win {
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetSystemMetrics, PeekMessageW,
         RegisterClassExW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage,
         UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTTRANSPARENT, HWND_TOPMOST, MSG, PM_REMOVE,
-        SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-        WDA_EXCLUDEFROMCAPTURE, WM_NCHITTEST, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+        SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WM_NCHITTEST, WNDCLASSEXW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_POPUP,
     };
 
     pub fn ensure_started() {
@@ -619,7 +620,11 @@ mod win {
             OverlayMode::Active => {
                 let w = 0.5 + 0.5 * (t_sec * 2.8).sin();
                 (
-                    (lerp(0.20, 0.55, w), lerp(0.78, 0.90, w), lerp(0.45, 0.98, w)),
+                    (
+                        lerp(0.20, 0.55, w),
+                        lerp(0.78, 0.90, w),
+                        lerp(0.45, 0.98, w),
+                    ),
                     lerp(0.16, 0.30, w),
                 )
             }
@@ -791,14 +796,7 @@ mod win {
             }
 
             let t_sec = start.elapsed().as_secs_f32();
-            render_pill(
-                hwnd,
-                mode,
-                &label,
-                t_sec,
-                &mut surface_cache,
-                font,
-            );
+            render_pill(hwnd, mode, &label, t_sec, &mut surface_cache, font);
             if !visible {
                 unsafe {
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
