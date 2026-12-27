@@ -73,6 +73,35 @@ mod win {
         UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
         UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_ValuePatternId,
     };
+    use windows_sys::Win32::UI::HiDpi::{
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT,
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+
+    /// Restores the caller thread's DPI awareness context when dropped so UIA
+    /// bounding rectangles match the physical coordinates used by screen capture
+    /// and mouse input on scaled monitors (e.g. 1.25x / 1.5x).
+    struct ThreadDpiGuard(DPI_AWARENESS_CONTEXT);
+
+    impl ThreadDpiGuard {
+        fn enter() -> Self {
+            unsafe {
+                Self(SetThreadDpiAwarenessContext(
+                    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                ))
+            }
+        }
+    }
+
+    impl Drop for ThreadDpiGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    SetThreadDpiAwarenessContext(self.0);
+                }
+            }
+        }
+    }
 
     fn ensure_com() {
         unsafe {
@@ -118,6 +147,7 @@ mod win {
         filter: Option<&str>,
         limit: usize,
     ) -> Result<UiSnapshot, String> {
+        let _dpi = ThreadDpiGuard::enter();
         let hwnd = HWND(hwnd_raw as isize as *mut std::ffi::c_void);
         let uia = create_uia()?;
         let root = unsafe {
@@ -311,6 +341,7 @@ mod win {
         role: Option<&str>,
         invoke_only: bool,
     ) -> Result<[i32; 4], String> {
+        let _dpi = ThreadDpiGuard::enter();
         let el = find_matching_element(hwnd_raw, name, aid, role)?;
         let r = unsafe {
             el.CurrentBoundingRectangle()
@@ -345,6 +376,7 @@ mod win {
         value: &str,
         kill_rx: &watch::Receiver<u64>,
     ) -> Result<String, String> {
+        let _dpi = ThreadDpiGuard::enter();
         if let Some(target_id) = id {
             let item = ui_click_by_id(target_id, false, "left")?;
             std::thread::sleep(std::time::Duration::from_millis(30));
