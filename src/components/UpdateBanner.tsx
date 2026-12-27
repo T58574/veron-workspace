@@ -14,9 +14,11 @@ function formatBytesMb(bytes: number): string {
 }
 
 export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const isRu = language === 'ru';
   const [snapshot, setSnapshot] = useState<UpdateStateSnapshot | null>(null);
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const [dismissedReadyVersion, setDismissedReadyVersion] = useState<string | null>(null);
   const [showNotes, setShowNotes] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -116,8 +118,63 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
   };
 
   const isProgress = snapshot.status === 'downloading' || snapshot.status === 'verifying';
+  const showReadyModal =
+    snapshot.status === 'ready' &&
+    (!snapshot.latest_version || dismissedReadyVersion !== snapshot.latest_version);
 
   return (
+    <>
+    {showReadyModal && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="w-full max-w-sm rounded-xl border border-accent/30 bg-veron-elevated shadow-2xl p-5 text-veron-text"
+        >
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-accent/15 text-accent shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-veron-text">
+                {isRu ? 'Обновление готово' : 'Update ready'}
+              </h3>
+              <p className="mt-1 text-xs text-veron-muted leading-relaxed">
+                {isRu
+                  ? `Новая версия v${snapshot.latest_version} загружена и проверена. Перезапустить Veron сейчас?`
+                  : `Version v${snapshot.latest_version} has been downloaded and verified. Restart Veron now?`}
+              </p>
+              <p className="mt-1.5 text-[11px] text-veron-muted/80">
+                {t.updater.sessionsSafeHint}
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (snapshot.latest_version) {
+                  setDismissedReadyVersion(snapshot.latest_version);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-veron-control hover:bg-veron-controlHover text-veron-text text-xs font-medium transition-colors"
+            >
+              {isRu ? 'Позже' : 'Later'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleApply}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold transition-all press-scale disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+              <span>{isRu ? 'Да, перезапустить' : 'Yes, restart'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     <div className="shrink-0 border-b border-accent/25 bg-veron-elevated px-3 py-2 text-xs text-veron-text select-none z-20">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -249,5 +306,6 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
         </div>
       )}
     </div>
+    </>
   );
 };

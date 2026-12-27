@@ -677,6 +677,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         latest = ?snap.latest_version,
                                         "Auto-update check finished"
                                     );
+                                    if matches!(
+                                        snap.status,
+                                        crate::updater::UpdateStatusKind::Available
+                                    ) {
+                                        let _ = upd_manager.start_download();
+                                    }
                                 }
                             }
                             _ = stop_rx.changed() => {
