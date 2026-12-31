@@ -1,7 +1,6 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { Download, RefreshCw, Sparkles, X, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
-import { UpdateStateSnapshot } from '../types';
-import { applyUpdate, checkForUpdates, downloadUpdate, fetchUpdaterStatus } from '../services/api';
+import { useUpdater } from '../hooks/useUpdater';
 import { useI18n } from '../i18n';
 
 interface UpdateBannerProps {
@@ -16,45 +15,10 @@ function formatBytesMb(bytes: number): string {
 export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
   const { t, language } = useI18n();
   const isRu = language === 'ru';
-  const [snapshot, setSnapshot] = useState<UpdateStateSnapshot | null>(null);
+  const { snapshot, busy, check, download, apply, clearError } = useUpdater();
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
   const [dismissedReadyVersion, setDismissedReadyVersion] = useState<string | null>(null);
   const [showNotes, setShowNotes] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const pollStatus = useCallback(async () => {
-    try {
-      const next = await fetchUpdaterStatus();
-      setSnapshot(next);
-    } catch {
-      // ignore transient errors while server restarts
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    fetchUpdaterStatus()
-      .then((next) => {
-        if (active) setSnapshot(next);
-      })
-      .catch(() => {
-        // ignore transient errors while server restarts
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const active =
-      snapshot?.status === 'downloading' ||
-      snapshot?.status === 'verifying' ||
-      snapshot?.status === 'installing' ||
-      snapshot?.status === 'checking';
-    const intervalMs = active ? 450 : 60000;
-    const timer = setInterval(pollStatus, intervalMs);
-    return () => clearInterval(timer);
-  }, [snapshot?.status, pollStatus]);
 
   if (!snapshot) return null;
 
@@ -77,43 +41,34 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
   }
 
   const handleDownload = async () => {
-    setBusy(true);
     try {
-      const next = await downloadUpdate();
-      setSnapshot(next);
+      await download();
     } catch {
       onToast?.('Failed to start update download');
-    } finally {
-      setBusy(false);
     }
   };
 
   const handleApply = async () => {
-    setBusy(true);
     try {
-      await applyUpdate();
-      setSnapshot((prev) => (prev ? { ...prev, status: 'installing' } : prev));
+      await apply();
     } catch {
-      setBusy(false);
       onToast?.('Failed to launch update installer');
     }
   };
 
   const handleRetry = async () => {
-    setBusy(true);
     try {
-      const next = await checkForUpdates();
-      setSnapshot(next);
-    } finally {
-      setBusy(false);
+      await check();
+    } catch {
+      onToast?.(isRu ? 'Не удалось проверить обновления' : 'Update check failed');
     }
   };
 
   const handleDismiss = () => {
-    if (snapshot.latest_version) {
+    if (snapshot.latest_version && snapshot.status === 'available') {
       setDismissedVersion(snapshot.latest_version);
     } else {
-      setSnapshot((prev) => (prev ? { ...prev, status: 'idle' } : prev));
+      clearError();
     }
   };
 
@@ -165,7 +120,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
             <button
               type="button"
               disabled={busy}
-              onClick={handleApply}
+              onClick={() => void handleApply()}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold transition-all press-scale disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
@@ -244,7 +199,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
             <button
               type="button"
               disabled={busy}
-              onClick={handleDownload}
+              onClick={() => void handleDownload()}
               className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg font-semibold text-xs transition-all press-scale disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
@@ -256,7 +211,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
             <button
               type="button"
               disabled={busy}
-              onClick={handleApply}
+              onClick={() => void handleApply()}
               className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-accent hover:bg-accent-hover text-accent-fg font-semibold text-xs transition-all press-scale disabled:opacity-50"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -268,7 +223,7 @@ export const UpdateBanner: React.FC<UpdateBannerProps> = ({ onToast }) => {
             <button
               type="button"
               disabled={busy}
-              onClick={handleRetry}
+              onClick={() => void handleRetry()}
               className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-veron-control hover:bg-veron-controlHover text-veron-text font-medium text-xs transition-colors"
             >
               <span>{t.updater.retryBtn}</span>

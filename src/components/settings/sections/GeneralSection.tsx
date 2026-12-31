@@ -1,10 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, FolderOpen, Power, RefreshCw, Save, ScrollText, ShieldCheck, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  FolderOpen,
+  Power,
+  RefreshCw,
+  Save,
+  ScrollText,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { SettingRow } from '../ui/SettingRow';
 import { SettingToggle } from '../ui/SettingToggle';
 import { CapturePathFormat, SystemInfo, VeronSettings } from '../../../types';
 import {
-  checkForUpdates,
   DiagnosticLogEntry,
   fetchReverseTunnelState,
   fetchSystemLogs,
@@ -13,6 +27,7 @@ import {
   ReverseTunnelStateResponse,
   toggleReverseTunnelState,
 } from '../../../services/api';
+import { useUpdater } from '../../../hooks/useUpdater';
 import { useI18n } from '../../../i18n';
 
 interface GeneralSectionProps {
@@ -41,8 +56,10 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
   const cwdInput = cwdDraft ?? defaultCwd;
   const [isSavingCwd, setIsSavingCwd] = useState(false);
   const [cwdSaved, setCwdSaved] = useState(false);
-  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateCheckMsg, setUpdateCheckMsg] = useState<string | null>(null);
+  const updater = useUpdater();
+  const updateSnapshot = updater.snapshot;
+  const isCheckingUpdate = updater.busy || updateSnapshot?.status === 'checking';
+  const [showUpdateNotes, setShowUpdateNotes] = useState(false);
   const [confirmingQuit, setConfirmingQuit] = useState(false);
   const [tunnelState, setTunnelState] = useState<ReverseTunnelStateResponse | null>(null);
   const [tunnelBusy, setTunnelBusy] = useState(false);
@@ -105,28 +122,43 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
   };
 
   const handleCheckUpdates = async () => {
-    setIsCheckingUpdate(true);
-    setUpdateCheckMsg(null);
     try {
-      const snap = await checkForUpdates();
+      const snap = await updater.check();
       if (snap.status === 'available' && snap.latest_version) {
-        setUpdateCheckMsg(`v${snap.latest_version}`);
         onToast?.(
           language === 'ru'
             ? `Найдено обновление v${snap.latest_version}`
             : `Update available: v${snap.latest_version}`
         );
+      } else if (snap.status === 'ready' && snap.latest_version) {
+        onToast?.(
+          language === 'ru'
+            ? `Обновление v${snap.latest_version} готово к установке`
+            : `Update v${snap.latest_version} ready to install`
+        );
       } else if (snap.status === 'up_to_date') {
-        setUpdateCheckMsg(t.settings.general.upToDate);
         onToast?.(t.settings.general.upToDate);
       } else if (snap.error) {
-        setUpdateCheckMsg(snap.error);
         onToast?.(snap.error);
       }
     } catch {
       onToast?.(language === 'ru' ? 'Не удалось проверить обновления' : 'Update check failed');
-    } finally {
-      setIsCheckingUpdate(false);
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    try {
+      await updater.download();
+    } catch {
+      onToast?.(language === 'ru' ? 'Не удалось начать загрузку' : 'Failed to start update download');
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    try {
+      await updater.apply();
+    } catch {
+      onToast?.(language === 'ru' ? 'Не удалось запустить установщик' : 'Failed to launch update installer');
     }
   };
 
@@ -249,16 +281,22 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
               <button
                 type="button"
                 disabled={isCheckingUpdate}
-                onClick={handleCheckUpdates}
+                onClick={() => void handleCheckUpdates()}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold transition-all disabled:opacity-50 press-scale"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
                 <span>
-                  {isCheckingUpdate
+                  {updateSnapshot?.status === 'checking'
                     ? t.settings.general.checkingUpdates
-                    : updateCheckMsg || t.settings.general.checkUpdatesBtn}
+                    : t.settings.general.checkUpdatesBtn}
                 </span>
               </button>
+              {updateSnapshot?.status === 'up_to_date' && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-veron-success/10 border border-veron-success/30 text-veron-success text-[11px] font-medium">
+                  <Check className="w-3 h-3" />
+                  <span>{t.settings.general.upToDate}</span>
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -281,6 +319,152 @@ export const GeneralSection: React.FC<GeneralSectionProps> = ({
               </button>
             </div>
           </SettingRow>
+
+          {updateSnapshot &&
+            ['available', 'downloading', 'verifying', 'ready', 'installing', 'error'].includes(
+              updateSnapshot.status
+            ) && (
+              <div className="py-3.5 space-y-2.5">
+                <div className="rounded-xl border border-accent/25 bg-veron-elevated px-3.5 py-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {updateSnapshot.status === 'error' ? (
+                        <AlertTriangle className="w-4 h-4 text-veron-danger shrink-0" />
+                      ) : updateSnapshot.status === 'downloading' ||
+                        updateSnapshot.status === 'verifying' ||
+                        updateSnapshot.status === 'installing' ? (
+                        <RefreshCw className="w-4 h-4 text-accent animate-spin shrink-0" />
+                      ) : (
+                        <Sparkles className="w-4 h-4 text-accent shrink-0" />
+                      )}
+
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap text-xs">
+                        {updateSnapshot.status === 'available' && (
+                          <>
+                            <span className="font-semibold text-veron-text">
+                              {t.updater.availableTitle}
+                            </span>
+                            <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-accent/15 text-accent border border-accent/30">
+                              v{updateSnapshot.current_version} → v{updateSnapshot.latest_version}
+                            </span>
+                          </>
+                        )}
+                        {updateSnapshot.status === 'downloading' && (
+                          <>
+                            <span className="font-semibold text-veron-text">
+                              {t.updater.downloading}
+                            </span>
+                            <span className="font-mono text-[11px] text-veron-muted tabular-nums">
+                              {(updateSnapshot.downloaded_bytes / (1024 * 1024)).toFixed(1)} MB
+                              {updateSnapshot.total_bytes > 0
+                                ? ` / ${(updateSnapshot.total_bytes / (1024 * 1024)).toFixed(1)} MB`
+                                : ''}{' '}
+                              ({updateSnapshot.percent}%)
+                            </span>
+                          </>
+                        )}
+                        {updateSnapshot.status === 'verifying' && (
+                          <span className="font-semibold text-veron-text">
+                            {t.updater.verifying}
+                          </span>
+                        )}
+                        {updateSnapshot.status === 'ready' && (
+                          <div className="flex flex-col">
+                            <span className="font-semibold text-veron-text">
+                              {t.updater.readyTitle} (v{updateSnapshot.latest_version})
+                            </span>
+                            <span className="text-[11px] text-veron-muted">
+                              {t.updater.sessionsSafeHint}
+                            </span>
+                          </div>
+                        )}
+                        {updateSnapshot.status === 'installing' && (
+                          <span className="font-semibold text-accent">
+                            {t.updater.restarting}
+                          </span>
+                        )}
+                        {updateSnapshot.status === 'error' && (
+                          <span className="text-veron-danger break-words">
+                            {updateSnapshot.error ||
+                              (language === 'ru' ? 'Ошибка обновления' : 'Update error')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {updateSnapshot.release_notes && updateSnapshot.status === 'available' && (
+                        <button
+                          type="button"
+                          onClick={() => setShowUpdateNotes((v) => !v)}
+                          className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-veron-muted hover:text-veron-text hover:bg-veron-control transition-colors"
+                        >
+                          <span>{t.updater.notesToggle}</span>
+                          {showUpdateNotes ? (
+                            <ChevronUp className="w-3 h-3" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3" />
+                          )}
+                        </button>
+                      )}
+
+                      {updateSnapshot.status === 'available' && (
+                        <button
+                          type="button"
+                          disabled={updater.busy}
+                          onClick={() => void handleDownloadUpdate()}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold transition-all disabled:opacity-50 press-scale"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>{t.updater.downloadBtn}</span>
+                        </button>
+                      )}
+
+                      {updateSnapshot.status === 'ready' && (
+                        <button
+                          type="button"
+                          disabled={updater.busy}
+                          onClick={() => void handleApplyUpdate()}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-fg text-xs font-semibold transition-all disabled:opacity-50 press-scale"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>{t.updater.updateRestartBtn}</span>
+                        </button>
+                      )}
+
+                      {updateSnapshot.status === 'error' && (
+                        <button
+                          type="button"
+                          disabled={updater.busy}
+                          onClick={() => void handleCheckUpdates()}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-veron-control hover:bg-veron-controlHover text-veron-text text-xs font-medium transition-colors"
+                        >
+                          <span>{t.updater.retryBtn}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {(updateSnapshot.status === 'downloading' ||
+                    updateSnapshot.status === 'verifying') && (
+                    <div className="h-1.5 w-full rounded-full bg-veron-bg overflow-hidden border border-veron-borderSubtle">
+                      <div
+                        className="h-full bg-accent transition-all duration-300 rounded-full"
+                        style={{
+                          width: `${Math.max(4, Math.min(100, updateSnapshot.percent))}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {showUpdateNotes && updateSnapshot.release_notes && (
+                    <div className="p-2.5 rounded-lg bg-veron-bg border border-veron-borderSubtle text-[11px] text-veron-muted whitespace-pre-wrap max-h-36 overflow-y-auto custom-scrollbar font-mono">
+                      {updateSnapshot.release_notes}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
           {logsOpen && (
             <div className="py-3.5 space-y-2.5">

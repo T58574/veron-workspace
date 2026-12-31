@@ -128,7 +128,7 @@ impl UpdaterManager {
 
     /// Checks for a newer Veron release from `latest.json` (with fallback to GitHub Releases API).
     pub async fn check_for_updates(&self) -> UpdateStateSnapshot {
-        {
+        let (prev_ready_version, prev_ready_path) = {
             let mut st = self.state.write();
             if matches!(
                 st.status,
@@ -138,9 +138,15 @@ impl UpdaterManager {
             ) {
                 return st.clone();
             }
+            let ready_snapshot = if st.status == UpdateStatusKind::Ready {
+                (st.latest_version.clone(), st.ready_path.clone())
+            } else {
+                (None, None)
+            };
             st.status = UpdateStatusKind::Checking;
             st.error = None;
-        }
+            ready_snapshot
+        };
 
         let client = match reqwest::Client::builder()
             .user_agent(format!("Veron/{}", CURRENT_VERSION))
@@ -186,18 +192,33 @@ impl UpdaterManager {
             return self.set_error("Release manifest has no matching Windows artifact".to_string());
         };
 
+        let already_ready_path = prev_ready_version
+            .as_deref()
+            .filter(|v| *v == manifest.version.as_str())
+            .and(prev_ready_path)
+            .filter(|p| Path::new(p).is_file());
+
         let mut st = self.state.write();
-        st.status = UpdateStatusKind::Available;
+        st.status = if already_ready_path.is_some() {
+            UpdateStatusKind::Ready
+        } else {
+            UpdateStatusKind::Available
+        };
         st.latest_version = Some(manifest.version);
         st.release_notes = manifest.notes;
         st.pub_date = manifest.pub_date;
         st.download_url = Some(asset.url);
         st.expected_sha256 = Some(asset.sha256);
         st.signature = asset.signature;
-        st.downloaded_bytes = 0;
-        st.total_bytes = 0;
-        st.percent = 0;
-        st.ready_path = None;
+        if let Some(ready_path) = already_ready_path {
+            st.percent = 100;
+            st.ready_path = Some(ready_path);
+        } else {
+            st.downloaded_bytes = 0;
+            st.total_bytes = 0;
+            st.percent = 0;
+            st.ready_path = None;
+        }
         st.last_checked_ts = Some(now);
         st.error = None;
         st.clone()
