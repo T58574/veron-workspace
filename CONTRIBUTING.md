@@ -1,6 +1,6 @@
 # Contributing to Veron
 
-Thank you for contributing to Veron. Both human contributors and AI coding agents (see [AGENTS.md](AGENTS.md)) are welcome.
+Thank you for contributing to Veron. Both human contributors and AI coding agents are welcome.
 
 ## Prerequisites
 

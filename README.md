@@ -183,7 +183,6 @@ Because Veron exposes local PTY execution and filesystem operations to its UI an
 
 | Document | Contents |
 | :--- | :--- |
-| [AGENTS.md](AGENTS.md) | Onboarding guide for AI coding agents (install, API auth, architecture, contributing) |
 | [docs/API.md](docs/API.md) | Full HTTP & WebSocket API reference |
 | [docs/EXEC_API.md](docs/EXEC_API.md) | One-shot `/api/exec` endpoint & reverse-tunnel token sync |
 | [SECURITY.md](SECURITY.md) | Security model, encryption, ACLs, and vulnerability reporting |
