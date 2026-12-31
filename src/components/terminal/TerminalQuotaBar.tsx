@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { useI18n } from '../i18n';
-import { useAgyTelemetry } from '../hooks/useAgyTelemetry';
+import { useI18n } from '../../i18n';
+import { useAgyTelemetry } from '../../hooks/useAgyTelemetry';
 import {
   bucketRemainingPercent,
   findQuotaBucket,
@@ -11,15 +11,15 @@ import {
   MeterTone,
   selectActiveQuotaGroup,
   shortGroupLabel,
-} from '../utils/agyTelemetryFormat';
+} from '../../utils/agyTelemetryFormat';
 
-interface TopBarQuotaPillProps {
+interface TerminalQuotaBarProps {
   serverId?: string | null;
   cwd?: string | null;
   title?: string | null;
   conversationId?: string | null;
-  fallbackQuotaServerId?: string | null;
   enabled: boolean;
+  isActive: boolean;
   onSelectConversation?: (conversationId: string | null) => void;
 }
 
@@ -54,13 +54,13 @@ function shortWorkspaceName(path: string): string {
   return parts[parts.length - 1] || clean;
 }
 
-export const TopBarQuotaPill: React.FC<TopBarQuotaPillProps> = ({
+export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
   serverId,
   cwd,
   title,
   conversationId,
-  fallbackQuotaServerId,
   enabled,
+  isActive,
   onSelectConversation,
 }) => {
   const { t, language } = useI18n();
@@ -68,7 +68,6 @@ export const TopBarQuotaPill: React.FC<TopBarQuotaPillProps> = ({
     useAgyTelemetry(serverId, enabled, cwd, {
       conversationId,
       title,
-      fallbackQuotaServerId,
     });
 
   const [isHovered, setIsHovered] = useState(false);
@@ -118,6 +117,8 @@ export const TopBarQuotaPill: React.FC<TopBarQuotaPillProps> = ({
     }, 140);
   };
 
+  const rightLabel = context?.model || (activeGroup ? shortGroupLabel(activeGroup.name) : null);
+
   return (
     <div
       onMouseEnter={handleMouseEnter}
@@ -125,16 +126,20 @@ export const TopBarQuotaPill: React.FC<TopBarQuotaPillProps> = ({
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="relative flex items-center select-none"
+      className={`relative h-6 px-3 flex items-center justify-between gap-2.5 select-none border-t font-mono text-[10px] tabular-nums transition-colors duration-150 shrink-0 ${
+        isActive
+          ? 'bg-veron-cardHeader/70 border-veron-borderSubtle text-veron-muted'
+          : 'bg-veron-cardHeader/35 border-veron-borderSubtle/70 text-veron-faint'
+      }`}
     >
-      {/* Inline 3-bar pill: CTX | 5h | 7d */}
-      <div className="h-7 px-2.5 rounded-lg bg-veron-control/60 hover:bg-veron-control border border-veron-borderSubtle flex items-center gap-2.5 font-mono text-[10px] tabular-nums transition-colors duration-150">
+      {/* Inline 3-bar strip: CTX | 5h | 7d */}
+      <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
         {context && ctxPct !== null && (
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="uppercase tracking-wider text-[9px] text-veron-faint">
               {t.terminal.quotaContextShort}
             </span>
-            <div className="w-11 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
+            <div className="w-12 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(ctxTone)}`}
                 style={{ width: `${Math.max(2, ctxPct)}%` }}
@@ -179,11 +184,17 @@ export const TopBarQuotaPill: React.FC<TopBarQuotaPillProps> = ({
         )}
       </div>
 
-      {/* Hover Popover: detailed context + session switcher + 5h & 7d breakdown */}
+      {rightLabel && (
+        <span className="hidden md:inline truncate text-[9px] text-veron-faint max-w-[140px] shrink-0">
+          {rightLabel}
+        </span>
+      )}
+
+      {/* Hover Popover opening upward inside the pane */}
       {isHovered && (
         <div
           role="tooltip"
-          className="absolute top-full right-0 mt-1.5 z-50 w-76 rounded-xl bg-veron-elevated border border-veron-border shadow-pop p-3 text-[11px] font-sans text-veron-text animate-fade-in"
+          className="absolute bottom-full left-2 mb-1.5 z-40 w-72 max-w-[calc(100%-1rem)] rounded-xl bg-veron-elevated border border-veron-border shadow-pop p-3 text-[11px] font-sans text-veron-text animate-fade-in"
         >
           <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-veron-borderSubtle">
             <div className="min-w-0">

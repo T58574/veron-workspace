@@ -8,6 +8,7 @@ import { useI18n } from '../i18n';
 import { IndicatorStatus } from './VeronStatusIndicator';
 import { TerminalEmptySlot } from './terminal/TerminalEmptySlot';
 import { TerminalHeader } from './terminal/TerminalHeader';
+import { TerminalQuotaBar } from './terminal/TerminalQuotaBar';
 import { useTerminalSearch } from './terminal/useTerminalSearch';
 import { useTerminalClipboard } from './terminal/useTerminalClipboard';
 import { useSmoothCursor } from './terminal/useSmoothCursor';
@@ -25,7 +26,6 @@ export interface TerminalPaneProps {
   onRename?: (newName: string) => void;
   onStatusChange?: (sessionId: string, status: IndicatorStatus) => void;
   onActiveProcessChange?: (sessionId: string, activeProcess: string | null) => void;
-  onCwdChange?: (sessionId: string, cwd: string) => void;
   activeTheme: VeronTheme;
   onToast: (msg: string) => void;
   capturePathFormat?: CapturePathFormat;
@@ -51,7 +51,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onRename,
   onStatusChange,
   onActiveProcessChange,
-  onCwdChange,
   onReconnect,
   activeTheme,
   onToast,
@@ -70,6 +69,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const paneRef = useRef<HTMLDivElement>(null);
 
   const [currentCwd, setCurrentCwd] = useState<string>('');
+  const [pinnedForSession, setPinnedForSession] = useState<{
+    sessionId: string;
+    convId: string;
+  } | null>(null);
   const [isEditingName, setIsEditingNameState] = useState(false);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -78,15 +81,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const sessionId = session?.id;
   const sessionCwd = session?.cwd;
   const sessionName = session?.name;
-  const handleCwdChange = useCallback(
-    (cwd: string) => {
-      setCurrentCwd(cwd);
-      if (sessionId && cwd) {
-        onCwdChange?.(sessionId, cwd);
-      }
-    },
-    [sessionId, onCwdChange]
-  );
+  const pinnedConversationId =
+    pinnedForSession && sessionId && pinnedForSession.sessionId === sessionId
+      ? pinnedForSession.convId
+      : null;
   const effectiveCwd = currentCwd || sessionCwd || '';
   const newName = isEditingName ? (nameDraft ?? sessionName ?? '') : (sessionName ?? '');
   const isLoading = Boolean(sessionId && loadedSessionId !== sessionId);
@@ -173,7 +171,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setSearchMatchIndex,
     setSearchMatchTotal,
     checkAwaitingInputOrCompletion,
-    setCurrentCwd: handleCwdChange,
+    setCurrentCwd,
     setIsBelling,
     activeProcessTitleRef,
     setActiveProcessTitle,
@@ -399,6 +397,19 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </button>
         )}
       </div>
+
+      {/* Slim per-pane Context & Quota Telemetry Strip (SSH sessions only) */}
+      <TerminalQuotaBar
+        serverId={session.server_id ?? null}
+        cwd={effectiveCwd || null}
+        title={session.name}
+        conversationId={pinnedConversationId}
+        onSelectConversation={(convId) =>
+          setPinnedForSession(convId && sessionId ? { sessionId, convId } : null)
+        }
+        enabled={Boolean(session.server_id && session.is_alive)}
+        isActive={isActive}
+      />
     </div>
   );
 };
