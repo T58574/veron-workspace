@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-31
+
 ### Changed
 
 - **agy:** Moved the 3-bar context and quota strip (`CTX` | `5h` | `7d`) back out of the global TopBar and into individual SSH terminal panes (only rendered for live SSH sessions) so each bar clearly belongs to its pane.
