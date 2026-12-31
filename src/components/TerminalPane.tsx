@@ -151,6 +151,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
 
   // Terminal lifecycle & WebSocket session hook
   const performPasteRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const cursorColOffsetRef = useRef<number>(0);
+  const triggerCursorUpdateRef = useRef<((forceSnap?: boolean) => void) | null>(null);
   const {
     termRef,
     transportRef,
@@ -177,6 +179,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setActiveProcessTitle,
     onActiveProcessChange,
     reconnectSignal,
+    cursorColOffsetRef,
+    triggerCursorUpdateRef,
   });
 
   // The search hook and the terminal both need the live terminal instance.
@@ -207,6 +211,8 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     termRef,
     containerRef,
     isActive,
+    cursorColOffsetRef,
+    triggerCursorUpdateRef,
   });
 
   // Focus terminal when pane becomes active

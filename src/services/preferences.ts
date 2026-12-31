@@ -11,6 +11,7 @@ import { CapturePathFormat } from '../types';
 export type BrowserOpenTarget = 'veron' | 'chromium';
 export type BrowserAnnotationMode = 'always' | 'on_request' | 'disabled';
 export type BrowserTrafficRouting = 'direct' | 'socks5' | 'ssh';
+export type LocalEchoMode = 'auto' | 'always' | 'off';
 
 /** Every key the app writes. One list, so a key cannot drift between modules. */
 export const PREFERENCE_KEYS = {
@@ -234,4 +235,18 @@ export function saveAgyThemeSyncEnabled(
   storage: PreferenceStorage = browserStorage
 ): void {
   writeBoolean(PREFERENCE_KEYS.agyThemeSyncEnabled, enabled, storage);
+}
+
+export function loadLocalEchoMode(storage: PreferenceStorage = browserStorage): LocalEchoMode {
+  const raw = storage.get(PREFERENCE_KEYS.localEcho);
+  if (raw === 'always' || raw === 'true') return 'always';
+  if (raw === 'off' || raw === 'false') return 'off';
+  return 'auto';
+}
+
+export function saveLocalEchoMode(
+  mode: LocalEchoMode,
+  storage: PreferenceStorage = browserStorage
+): void {
+  writeString(PREFERENCE_KEYS.localEcho, mode, storage);
 }

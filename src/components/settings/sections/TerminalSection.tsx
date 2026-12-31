@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
-import { Volume2, VolumeX, Play } from 'lucide-react';
+import { Volume2, VolumeX, Play, Zap } from 'lucide-react';
 import { SettingCard } from '../ui/SettingCard';
 import { SettingRow } from '../ui/SettingRow';
 import { SettingToggle } from '../ui/SettingToggle';
+import {
+  loadLocalEchoMode,
+  saveLocalEchoMode,
+  LocalEchoMode,
+} from '../../../services/preferences';
 import {
   isSoundEnabled,
   setSoundEnabled,
@@ -25,6 +30,7 @@ export const TerminalSection: React.FC = () => {
   const { t } = useI18n();
   const [soundActive, setSoundActive] = useState(isSoundEnabled());
   const [volume, setVolume] = useState(getSoundVolume());
+  const [localEchoMode, setLocalEchoMode] = useState<LocalEchoMode>(() => loadLocalEchoMode());
   const [eventStates, setEventStates] = useState<Record<SoundStatus, boolean>>({
     success: isStatusSoundEnabled('success'),
     error: isStatusSoundEnabled('error'),
@@ -71,8 +77,49 @@ export const TerminalSection: React.FC = () => {
     },
   ];
 
+  const handleLocalEchoChange = (mode: LocalEchoMode) => {
+    setLocalEchoMode(mode);
+    saveLocalEchoMode(mode);
+  };
+
   return (
     <div className="flex flex-col gap-4 animate-fade-in">
+      <SettingCard
+        icon={<Zap className="w-4 h-4" />}
+        title={t.settings.terminal.localEchoTitle}
+      >
+        <SettingRow
+          label={t.settings.terminal.localEchoLabel}
+          description={t.settings.terminal.localEchoDesc}
+        >
+          <div className="inline-flex rounded-xl bg-veron-control p-1 border border-veron-borderSubtle">
+            {(['auto', 'always', 'off'] as LocalEchoMode[]).map((mode) => {
+              const active = localEchoMode === mode;
+              const label =
+                mode === 'auto'
+                  ? t.settings.terminal.localEchoAuto
+                  : mode === 'always'
+                    ? t.settings.terminal.localEchoAlways
+                    : t.settings.terminal.localEchoOff;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleLocalEchoChange(mode)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors press-scale cursor-pointer ${
+                    active
+                      ? 'bg-accent text-accent-fg shadow-sm'
+                      : 'text-veron-muted hover:text-veron-text'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </SettingRow>
+      </SettingCard>
+
       <SettingCard
         icon={<Volume2 className="w-4 h-4" />}
         title={t.settings.terminal.soundTitle}

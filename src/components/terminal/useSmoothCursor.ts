@@ -2,18 +2,20 @@ import { useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 
 interface UseSmoothCursorProps {
-  /**
-   * The terminal and container are passed as refs, not as values. The
-   * terminal is created in an effect that runs before this hook's effect, so
-   * reading `ref.current` here gets the instance immediately instead of one
-   * render later.
-   */
   termRef: React.RefObject<Terminal | null>;
   containerRef: React.RefObject<HTMLElement | null>;
   isActive: boolean;
+  cursorColOffsetRef?: React.MutableRefObject<number>;
+  triggerCursorUpdateRef?: React.MutableRefObject<((forceSnap?: boolean) => void) | null>;
 }
 
-export function useSmoothCursor({ termRef, containerRef, isActive }: UseSmoothCursorProps) {
+export function useSmoothCursor({
+  termRef,
+  containerRef,
+  isActive,
+  cursorColOffsetRef,
+  triggerCursorUpdateRef,
+}: UseSmoothCursorProps) {
   const updateSmoothCursorRef = useRef<((forceSnap?: boolean) => void) | null>(null);
 
   // The effect only depends on the refs, so `isActive` would be frozen at
@@ -53,7 +55,8 @@ export function useSmoothCursor({ termRef, containerRef, isActive }: UseSmoothCu
       }
 
       const buffer = term.buffer.active;
-      const cursorX = buffer.cursorX;
+      const offsetCols = cursorColOffsetRef?.current ?? 0;
+      const cursorX = Math.min(Math.max(0, term.cols - 1), buffer.cursorX + offsetCols);
       const cursorY = buffer.cursorY;
       const baseY = buffer.baseY;
       const viewportY = buffer.viewportY;
@@ -100,7 +103,7 @@ export function useSmoothCursor({ termRef, containerRef, isActive }: UseSmoothCu
       const shouldGlide = !forceSnap && dy === 0 && dx > 0 && dx <= 4;
 
       if (shouldGlide) {
-        caretEl.style.transition = 'transform 75ms cubic-bezier(0.12, 0.9, 0.24, 1)';
+        caretEl.style.transition = 'transform 45ms cubic-bezier(0.12, 0.9, 0.24, 1)';
       } else {
         caretEl.style.transition = 'none';
       }
@@ -127,6 +130,9 @@ export function useSmoothCursor({ termRef, containerRef, isActive }: UseSmoothCu
     };
 
     updateSmoothCursorRef.current = updateSmoothCursor;
+    if (triggerCursorUpdateRef) {
+      triggerCursorUpdateRef.current = updateSmoothCursor;
+    }
 
     const dCursor = term.onCursorMove(() => updateSmoothCursor(false));
     const dRender = term.onRender(() => updateSmoothCursor(false));
@@ -152,11 +158,14 @@ export function useSmoothCursor({ termRef, containerRef, isActive }: UseSmoothCu
       dKey.dispose();
       dResize.dispose();
       dCsi.dispose();
+      if (triggerCursorUpdateRef) {
+        triggerCursorUpdateRef.current = null;
+      }
       if (caretEl && screenEl && screenEl.contains(caretEl)) {
         screenEl.removeChild(caretEl);
       }
     };
-  }, [termRef, containerRef]);
+  }, [termRef, containerRef, cursorColOffsetRef, triggerCursorUpdateRef]);
 
   useEffect(() => {
     updateSmoothCursorRef.current?.(true);

@@ -34,6 +34,8 @@ interface UseTerminalSessionProps {
   setActiveProcessTitle: (val: string | null) => void;
   onActiveProcessChange?: (sessionId: string, activeProcess: string | null) => void;
   reconnectSignal?: number;
+  cursorColOffsetRef?: React.MutableRefObject<number>;
+  triggerCursorUpdateRef?: React.MutableRefObject<((forceSnap?: boolean) => void) | null>;
 }
 
 export function useTerminalSession({
@@ -56,6 +58,8 @@ export function useTerminalSession({
   setActiveProcessTitle,
   onActiveProcessChange,
   reconnectSignal,
+  cursorColOffsetRef,
+  triggerCursorUpdateRef,
 }: UseTerminalSessionProps) {
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -342,9 +346,22 @@ export function useTerminalSession({
     termRef.current = term;
     fitAddonRef.current = fitAddon;
 
-    const typeahead = new TypeaheadHandler(term, (data) => {
-      transportRef.current?.sendInput(data);
-    });
+    const typeahead = new TypeaheadHandler(
+      term,
+      (data) => {
+        transportRef.current?.sendInput(data);
+      },
+      {
+        isRemote: Boolean(currentSession.server_id),
+        containerEl: containerRef.current,
+        onPredictedOffsetChange: (cols) => {
+          if (cursorColOffsetRef) {
+            cursorColOffsetRef.current = cols;
+          }
+          triggerCursorUpdateRef?.current?.(false);
+        },
+      }
+    );
     if (activeProcessTitleRef.current) {
       typeahead.setActiveProcess(activeProcessTitleRef.current);
     }
@@ -412,6 +429,10 @@ export function useTerminalSession({
           if (isHistoryPending) {
             isHistoryPending = false;
             term.scrollToBottom();
+          }
+
+          if (!isHistory) {
+            typeahead.reconcileAfterWrite();
           }
 
           // A hidden pane still receives and stores its output, but the
@@ -554,6 +575,8 @@ export function useTerminalSession({
     setCurrentCwd,
     setIsBelling,
     setActiveProcessTitle,
+    cursorColOffsetRef,
+    triggerCursorUpdateRef,
   ]);
 
   // Sync theme

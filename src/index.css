@@ -542,3 +542,17 @@
 .veron-smooth-cursor-pulse {
   animation: veron-cursor-breathe 1.05s cubic-bezier(0.4, 0, 0.2, 1) 4;
 }
+
+.veron-typeahead-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  white-space: pre;
+  z-index: 9;
+  opacity: 0.9;
+  color: var(--veron-terminal-fg);
+  background-color: var(--veron-terminal-bg);
+  will-change: transform;
+  contain: layout style;
+}

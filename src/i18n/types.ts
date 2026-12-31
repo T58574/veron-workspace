@@ -245,6 +245,12 @@ export interface Translations {
       soundPromptDesc: string;
       soundBell: string;
       soundBellDesc: string;
+      localEchoTitle: string;
+      localEchoLabel: string;
+      localEchoDesc: string;
+      localEchoAuto: string;
+      localEchoAlways: string;
+      localEchoOff: string;
     };
     captures: {
       statsTitle: string;
