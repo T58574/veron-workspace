@@ -226,6 +226,7 @@ export function useTerminalSession({
 
     if (typeof document !== 'undefined' && document.fonts) {
       document.fonts.ready.then(() => {
+        if (isDisposed) return;
         try {
           fitAddon.fit();
           term.refresh(0, Math.max((term.rows || 1) - 1, 0));
@@ -356,6 +357,7 @@ export function useTerminalSession({
     let isHistoryPending = false;
     let hiddenChunks: (string | Uint8Array)[] = [];
     let hiddenFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    let bellTimer: ReturnType<typeof setTimeout> | null = null;
 
     const flushHiddenChunks = () => {
       if (hiddenFlushTimer) {
@@ -474,7 +476,11 @@ export function useTerminalSession({
 
     term.onBell(() => {
       setIsBelling(true);
-      setTimeout(() => setIsBelling(false), 600);
+      if (bellTimer) clearTimeout(bellTimer);
+      bellTimer = setTimeout(() => {
+        bellTimer = null;
+        if (!isDisposed) setIsBelling(false);
+      }, 600);
     });
 
     term.onScroll(() => {
@@ -517,7 +523,8 @@ export function useTerminalSession({
       clearTimeout(checkInputTimer);
       clearTimeout(resizeTimeout);
       if (hiddenFlushTimer) clearTimeout(hiddenFlushTimer);
-      flushHiddenChunks();
+      if (bellTimer) clearTimeout(bellTimer);
+      hiddenChunks = [];
       resizeObserver.disconnect();
       transport.dispose();
       transportRef.current = null;

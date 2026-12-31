@@ -168,24 +168,6 @@ async fn auth_middleware(
     req: Request,
     next: Next,
 ) -> Result<Response, Response> {
-    // 0. On-demand LAN access control: block non-loopback connections if LAN sharing is disabled
-    if !state.lan_enabled.load(std::sync::atomic::Ordering::Relaxed) {
-        if let Some(ci) = req
-            .extensions()
-            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        {
-            if !ci.0.ip().is_loopback() {
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({
-                        "error": "Forbidden: LAN access is currently disabled. Enable Phone Remote sharing in Veron."
-                    })),
-                )
-                    .into_response());
-            }
-        }
-    }
-
     if state.auth_token.is_empty() {
         return Ok(next.run(req).await);
     }

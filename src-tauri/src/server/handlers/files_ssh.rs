@@ -263,14 +263,32 @@ try:
                 sys.exit(1)
             total = 0
             for member in members:
-                total += member.file_size
-                if total > max_bytes:
-                    sys.stderr.write('Archive exceeds maximum uncompressed size limit')
-                    sys.exit(1)
+                if member.is_dir():
+                    target_path = os.path.abspath(os.path.join(dest, member.filename))
+                    if os.path.commonpath([dest_abs, target_path]) == dest_abs:
+                        os.makedirs(target_path, exist_ok=True)
+                    continue
                 target_path = os.path.abspath(os.path.join(dest, member.filename))
-                if os.path.commonpath([dest_abs, target_path]) == dest_abs:
-                    z.extract(member, dest)
-                    count += 1
+                if os.path.commonpath([dest_abs, target_path]) != dest_abs:
+                    continue
+                parent_dir = os.path.dirname(target_path)
+                os.makedirs(parent_dir, exist_ok=True)
+                if os.path.islink(target_path):
+                    continue
+                with z.open(member, 'r') as src, open(target_path, 'wb') as dst:
+                    while True:
+                        buf = src.read(65536)
+                        if not buf:
+                            break
+                        total += len(buf)
+                        if total > max_bytes:
+                            dst.close()
+                            if os.path.exists(target_path):
+                                os.remove(target_path)
+                            sys.stderr.write('Archive exceeds maximum uncompressed size limit')
+                            sys.exit(1)
+                        dst.write(buf)
+                count += 1
         print(count)
     finally:
         if os.path.exists(tmp_name):

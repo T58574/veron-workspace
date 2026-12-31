@@ -163,7 +163,11 @@ export function useServerSync({
     loadData();
 
     let pollCounter = 0;
+    let inFlight = false;
+    let cancelled = false;
     const interval = setInterval(async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
         pollCounter++;
         const shouldPollMeta = pollCounter % 5 === 0;
@@ -176,6 +180,7 @@ export function useServerSync({
           shouldPollMeta ? fetchSettings().catch(() => null) : Promise.resolve(null),
           isMobile ? fetchSystemInfo().catch(() => null) : Promise.resolve(null),
         ]);
+        if (cancelled) return;
 
         if (setts) {
           preferencesLatest.current.setAppSettings((prev) => {
@@ -230,10 +235,17 @@ export function useServerSync({
             return caps;
           });
         }
-      } catch {}
+      } catch {
+        // Transient poll error; retry on next tick.
+      } finally {
+        inFlight = false;
+      }
     }, 3000);
 
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [
     themeSettingsRef,
     activeWorkspaceIdRef,
@@ -265,7 +277,12 @@ function mergeSessionStatus(
         s.is_alive === merged[i].is_alive &&
         s.cwd === merged[i].cwd &&
         s.status === merged[i].status &&
-        s.active_process === merged[i].active_process
+        s.active_process === merged[i].active_process &&
+        s.exit_code === merged[i].exit_code &&
+        s.restored_command === merged[i].restored_command &&
+        s.workspace_id === merged[i].workspace_id &&
+        s.server_id === merged[i].server_id &&
+        s.shell === merged[i].shell
     );
   if (isSame) return prev;
 

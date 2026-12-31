@@ -938,3 +938,63 @@ async fn test_write_input_reports_a_closed_terminal() {
         "the write to a closed session has to fail"
     );
 }
+
+#[test]
+fn test_ssh_disconnect_detection_ignores_normal_logs() {
+    use super::manager::is_ssh_disconnect_output;
+
+    assert!(!is_ssh_disconnect_output(
+        b"[ERROR] Connection reset by peer while reading API"
+    ));
+    assert!(!is_ssh_disconnect_output(
+        b"socket closed by remote host during upload"
+    ));
+    assert!(!is_ssh_disconnect_output(
+        b"grep: Connection closed by remote peer"
+    ));
+    assert!(!is_ssh_disconnect_output(b"normal output\r\nready> "));
+
+    assert!(is_ssh_disconnect_output(
+        b"\r\nclient_loop: send disconnect: Broken pipe\r\n"
+    ));
+    assert!(is_ssh_disconnect_output(
+        b"packet_write_wait: Connection to 198.51.100.1 port 22: Broken pipe"
+    ));
+    assert!(is_ssh_disconnect_output(
+        b"\nConnection to 198.51.100.1 closed by remote host.\r\n"
+    ));
+    assert!(is_ssh_disconnect_output(
+        b"ssh: connect to host example.com port 22: Connection timed out"
+    ));
+    assert!(is_ssh_disconnect_output(
+        b"\r\nTimeout, server example.com not responding.\r\n"
+    ));
+}
+
+#[test]
+fn test_ephemeral_vault_does_not_quarantine_encrypted_files() {
+    let dir = std::env::temp_dir().join(format!(
+        "veron_test_ephem_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let real_vault = crate::crypto::StateVault::load_or_create(&dir).expect("vault");
+    let settings_path = dir.join("settings.json");
+    let mut settings = VeronSettings::default();
+    settings.capture_ttl_hours = 48;
+    super::storage::write_json_encrypted(&settings_path, &settings, &real_vault).expect("write");
+
+    let eph = crate::crypto::StateVault::ephemeral();
+    assert!(eph.is_ephemeral());
+    let loaded = super::storage::load_or_init_settings(&settings_path, &eph);
+    assert_eq!(loaded.capture_ttl_hours, 24);
+    assert!(
+        settings_path.exists(),
+        "ephemeral vault must not rename or quarantine valid encrypted files"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

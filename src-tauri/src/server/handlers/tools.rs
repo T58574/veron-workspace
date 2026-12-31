@@ -60,7 +60,9 @@ pub async fn get_listening_ports_handler(
         vec![]
     };
 
-    let ports = crate::ports::scan_listening_ports(&pids);
+    let ports = tokio::task::spawn_blocking(move || crate::ports::scan_listening_ports(&pids))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(ports))
 }
 
@@ -74,8 +76,10 @@ pub async fn open_url_handler(
 }
 
 pub async fn set_clipboard_handler(Json(payload): Json<SetClipboardPayload>) -> impl IntoResponse {
-    match crate::clipboard::set_clipboard(&payload.text) {
-        Ok(_) => (
+    let text_for_task = payload.text.clone();
+    match tokio::task::spawn_blocking(move || crate::clipboard::set_clipboard(&text_for_task)).await
+    {
+        Ok(Ok(_)) => (
             StatusCode::OK,
             Json(ClipboardResponse {
                 success: true,
@@ -83,11 +87,19 @@ pub async fn set_clipboard_handler(Json(payload): Json<SetClipboardPayload>) -> 
             }),
         )
             .into_response(),
-        Err(err) => (
+        Ok(Err(err)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ClipboardResponse {
                 success: false,
                 text: Some(err),
+            }),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ClipboardResponse {
+                success: false,
+                text: Some(format!("Clipboard task failed: {}", err)),
             }),
         )
             .into_response(),
@@ -95,8 +107,8 @@ pub async fn set_clipboard_handler(Json(payload): Json<SetClipboardPayload>) -> 
 }
 
 pub async fn get_clipboard_handler() -> impl IntoResponse {
-    match crate::clipboard::get_clipboard() {
-        Ok(text) => (
+    match tokio::task::spawn_blocking(crate::clipboard::get_clipboard).await {
+        Ok(Ok(text)) => (
             StatusCode::OK,
             Json(ClipboardResponse {
                 success: true,
@@ -104,11 +116,19 @@ pub async fn get_clipboard_handler() -> impl IntoResponse {
             }),
         )
             .into_response(),
-        Err(err) => (
+        Ok(Err(err)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ClipboardResponse {
                 success: false,
                 text: Some(err),
+            }),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ClipboardResponse {
+                success: false,
+                text: Some(format!("Clipboard task failed: {}", err)),
             }),
         )
             .into_response(),
@@ -282,6 +302,7 @@ pub async fn exec_command_handler(Json(payload): Json<ExecPayload>) -> impl Into
                 .into_response();
         }
     };
+    let child_pid = child.id();
 
     match tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait_with_output()).await {
         Ok(Ok(output)) => {
@@ -312,18 +333,46 @@ pub async fn exec_command_handler(Json(payload): Json<ExecPayload>) -> impl Into
             }),
         )
             .into_response(),
-        Err(_) => (
-            StatusCode::REQUEST_TIMEOUT,
-            Json(ExecResponse {
-                ok: false,
-                exit_code: None,
-                stdout: String::new(),
-                stderr: format!("command timed out after {}ms", timeout_ms),
-                timed_out: true,
-                duration_ms: started.elapsed().as_millis() as u64,
-            }),
-        )
-            .into_response(),
+        Err(_) => {
+            if let Some(pid) = child_pid {
+                let _ = tokio::task::spawn_blocking(move || kill_process_tree(pid)).await;
+            }
+            (
+                StatusCode::REQUEST_TIMEOUT,
+                Json(ExecResponse {
+                    ok: false,
+                    exit_code: None,
+                    stdout: String::new(),
+                    stderr: format!("command timed out after {}ms", timeout_ms),
+                    timed_out: true,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                }),
+            )
+                .into_response()
+        }
+    }
+}
+
+fn kill_process_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(crate::pty::CREATE_NO_WINDOW)
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if pid > 1 {
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", "--", &format!("-{}", pid)])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 }
 

@@ -164,19 +164,36 @@ pub async fn fs_upload_handler(
     // Own the temp file from the moment it exists. If the client disconnects
     // mid-upload the handler future is dropped, and without this guard the
     // partially written file would stay in %TEMP% forever.
-    let _temp_guard = TempFileGuard(temp_upload_path.clone());
+    let mut temp_guard = Some(TempFileGuard(temp_upload_path.clone()));
 
     let mut total_uploaded: u64 = 0;
     const MAX_UPLOAD_SIZE: u64 = 1024 * 1024 * 1024; // 1 GB max
 
-    while let Ok(Some(mut field)) = multipart.next_field().await {
+    loop {
+        let field_opt = multipart.next_field().await.map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("Malformed multipart upload: {}", e) })),
+            )
+        })?;
+        let Some(mut field) = field_opt else {
+            break;
+        };
         if let Some(name) = field.file_name() {
             saved_filename = name.to_string();
-            while let Ok(Some(chunk)) = field.chunk().await {
+            loop {
+                let chunk_opt = field.chunk().await.map_err(|e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({ "error": format!("Upload stream interrupted: {}", e) })),
+                    )
+                })?;
+                let Some(chunk) = chunk_opt else {
+                    break;
+                };
                 total_uploaded += chunk.len() as u64;
                 if total_uploaded > MAX_UPLOAD_SIZE {
                     drop(temp_file);
-                    let _ = tokio::fs::remove_file(&temp_upload_path).await;
                     return Err((
                         StatusCode::PAYLOAD_TOO_LARGE,
                         Json(serde_json::json!({ "error": "Upload exceeds max limit (1 GB)" })),
@@ -184,7 +201,6 @@ pub async fn fs_upload_handler(
                 }
                 if let Err(e) = temp_file.write_all(&chunk).await {
                     drop(temp_file);
-                    let _ = tokio::fs::remove_file(&temp_upload_path).await;
                     return Err((
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Json(
@@ -222,9 +238,10 @@ pub async fn fs_upload_handler(
                         .unwrap_or_else(|| format!("/home/{}", srv.user))
                 });
 
+            let moved_guard = temp_guard.take();
             let temp_upload_path_clone = temp_upload_path.clone();
             let res = spawn_blocking(move || {
-                let _cleanup = TempFileGuard(temp_upload_path_clone.clone());
+                let _cleanup = moved_guard;
                 run_ssh_upload(
                     &srv,
                     &target_dir,
@@ -271,8 +288,9 @@ pub async fn fs_upload_handler(
     let clean_name_clone = clean_name.clone();
     let temp_upload_path_clone = temp_upload_path.clone();
 
+    let moved_guard = temp_guard.take();
     let result = spawn_blocking(move || -> Result<(bool, usize, String), String> {
-        let _cleanup = TempFileGuard(temp_upload_path_clone.clone());
+        let _cleanup = moved_guard;
 
         if is_zip && auto_extract {
             let (extracted_count, msg) = extract_zip_archive_safe(

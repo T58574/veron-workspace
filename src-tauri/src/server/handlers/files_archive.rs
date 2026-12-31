@@ -1,9 +1,9 @@
 use axum::{
-    http::{header, StatusCode},
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path as StdPath, PathBuf};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -131,6 +131,26 @@ pub fn build_zip_archive_to_temp_file(root: &StdPath) -> Result<PathBuf, String>
     Ok(temp_zip_path)
 }
 
+fn sanitize_disposition_filename(filename: &str) -> String {
+    let cleaned: String = filename
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\r' | '\n' | '/' | '\\') && !c.is_control())
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "download.bin".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn content_disposition_header(filename: &str) -> HeaderValue {
+    let safe = sanitize_disposition_filename(filename);
+    let val = format!("attachment; filename=\"{}\"", safe);
+    HeaderValue::from_str(&val)
+        .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"download.bin\""))
+}
+
 pub fn extract_zip_archive_safe(
     temp_zip_path: &StdPath,
     target_dir: &StdPath,
@@ -150,11 +170,12 @@ pub fn extract_zip_archive_safe(
         ));
     }
 
+    let canon_target = target_dir.canonicalize().map_err(|e| e.to_string())?;
     let mut extracted_count = 0;
     let mut total_decompressed: u64 = 0;
 
     for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+        let file = archive.by_index(i).map_err(|e| e.to_string())?;
 
         // Skip symlinks to avoid security escapes
         if file.is_symlink() {
@@ -170,28 +191,48 @@ pub fn extract_zip_archive_safe(
         }
 
         // Strict Zip Slip protection
-        let dest_path = target_dir.join(&raw_path);
-        if !dest_path.starts_with(target_dir) {
-            continue; // Skip directory traversal attempts
+        let dest_path = canon_target.join(&raw_path);
+        if !dest_path.starts_with(&canon_target) {
+            continue;
         }
 
         if file.is_dir() {
             let _ = std::fs::create_dir_all(&dest_path);
         } else {
             if let Some(p) = dest_path.parent() {
-                let _ = std::fs::create_dir_all(p);
+                std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                let canon_parent = p.canonicalize().map_err(|e| e.to_string())?;
+                if !canon_parent.starts_with(&canon_target) {
+                    continue;
+                }
             }
 
-            total_decompressed = total_decompressed.saturating_add(file.size());
+            if let Ok(meta) = std::fs::symlink_metadata(&dest_path) {
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+            }
+
+            let remaining = max_uncompressed_bytes.saturating_sub(total_decompressed);
+            let mut outfile = File::create(&dest_path).map_err(|e| e.to_string())?;
+            let mut bounded = file.take(remaining.saturating_add(1));
+            let written = match std::io::copy(&mut bounded, &mut outfile) {
+                Ok(n) => n,
+                Err(e) => {
+                    drop(outfile);
+                    let _ = std::fs::remove_file(&dest_path);
+                    return Err(e.to_string());
+                }
+            };
+            total_decompressed = total_decompressed.saturating_add(written);
             if total_decompressed > max_uncompressed_bytes {
+                drop(outfile);
+                let _ = std::fs::remove_file(&dest_path);
                 return Err(format!(
                     "Archive exceeds maximum uncompressed size limit of {} MB",
                     max_uncompressed_bytes / (1024 * 1024)
                 ));
             }
-
-            let mut outfile = File::create(&dest_path).map_err(|e| e.to_string())?;
-            std::io::copy(&mut file, &mut outfile).map_err(|e| e.to_string())?;
             extracted_count += 1;
         }
     }
@@ -236,11 +277,15 @@ pub async fn stream_temp_file_response(
         }
     });
 
-    let content_disposition = format!("attachment; filename=\"{}\"", filename);
+    let content_disposition = content_disposition_header(filename);
     Ok((
         [
-            (header::CONTENT_TYPE, content_type),
-            (header::CONTENT_DISPOSITION, &content_disposition),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_str(content_type)
+                    .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+            ),
+            (header::CONTENT_DISPOSITION, content_disposition),
         ],
         axum::body::Body::from_stream(stream),
     )
@@ -278,11 +323,15 @@ pub async fn stream_local_file_response(
         }
     });
 
-    let content_disposition = format!("attachment; filename=\"{}\"", filename);
+    let content_disposition = content_disposition_header(filename);
     Ok((
         [
-            (header::CONTENT_TYPE, content_type),
-            (header::CONTENT_DISPOSITION, &content_disposition),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_str(content_type)
+                    .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+            ),
+            (header::CONTENT_DISPOSITION, content_disposition),
         ],
         axum::body::Body::from_stream(stream),
     )

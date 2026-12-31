@@ -134,7 +134,7 @@ export function useSmoothCursor({ termRef, containerRef, isActive }: UseSmoothCu
     const dKey = term.onKey(() => updateSmoothCursor(false));
     const dResize = term.onResize(() => updateSmoothCursor(true));
 
-    const dCsi = term.parser.registerCsiHandler({ final: 'q' }, () => {
+    const dCsi = term.parser.registerCsiHandler({ intermediates: ' ', final: 'q' }, () => {
       term.options.cursorStyle = 'bar';
       term.options.cursorWidth = 2;
       return true;

@@ -110,7 +110,10 @@ pub async fn list_workspace_files(
                 }
                 let meta = entry.metadata().ok();
                 let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let size = match meta.as_ref() {
+                    Some(m) if !m.is_dir() => m.len(),
+                    _ => 0,
+                };
                 let modified_ms = meta
                     .and_then(|m| m.modified().ok())
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -179,19 +182,32 @@ pub async fn upload_workspace_file(
     // Own the temp file from the moment it exists: if the client disconnects
     // mid-upload the handler future is dropped and the partially written file
     // would otherwise stay in %TEMP% forever.
-    let _temp_guard = TempFileGuard(temp_upload_path.clone());
+    let mut temp_guard = Some(TempFileGuard(temp_upload_path.clone()));
 
     let mut total_uploaded: u64 = 0;
     const MAX_UPLOAD_SIZE: u64 = 1024 * 1024 * 1024; // 1 GB max upload body
 
-    while let Ok(Some(mut field)) = multipart.next_field().await {
+    loop {
+        let field_opt = multipart
+            .next_field()
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("Malformed multipart upload: {}", e)))?;
+        let Some(mut field) = field_opt else {
+            break;
+        };
         if let Some(name) = field.file_name() {
             saved_filename = name.to_string();
-            while let Ok(Some(chunk)) = field.chunk().await {
+            loop {
+                let chunk_opt = field
+                    .chunk()
+                    .await
+                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("Upload stream interrupted: {}", e)))?;
+                let Some(chunk) = chunk_opt else {
+                    break;
+                };
                 total_uploaded += chunk.len() as u64;
                 if total_uploaded > MAX_UPLOAD_SIZE {
                     drop(temp_file);
-                    let _ = tokio::fs::remove_file(&temp_upload_path).await;
                     return Err((
                         StatusCode::PAYLOAD_TOO_LARGE,
                         "Upload exceeds max allowed limit (1 GB)".into(),
@@ -199,7 +215,6 @@ pub async fn upload_workspace_file(
                 }
                 if let Err(e) = temp_file.write_all(&chunk).await {
                     drop(temp_file);
-                    let _ = tokio::fs::remove_file(&temp_upload_path).await;
                     return Err((
                         StatusCode::INTERNAL_SERVER_ERROR,
                         format!("Failed to write upload data: {}", e),
@@ -232,8 +247,9 @@ pub async fn upload_workspace_file(
     let clean_name_clone = clean_name.clone();
     let temp_upload_path_clone = temp_upload_path.clone();
 
+    let moved_guard = temp_guard.take();
     let result = spawn_blocking(move || -> Result<(bool, usize, String), String> {
-        let _cleanup = TempFileGuard(temp_upload_path_clone.clone());
+        let _cleanup = moved_guard;
 
         if is_zip && auto_extract {
             let (extracted_count, msg) = extract_zip_archive_safe(

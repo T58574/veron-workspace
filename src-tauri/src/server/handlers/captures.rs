@@ -265,7 +265,7 @@ pub async fn serve_capture_file_handler(
         return (StatusCode::NOT_FOUND, "Capture not found").into_response();
     }
 
-    match std::fs::read(&file_path) {
+    match tokio::fs::read(&file_path).await {
         Ok(data) => {
             let ext = std::path::Path::new(&filename)
                 .extension()

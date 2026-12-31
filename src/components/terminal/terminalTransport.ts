@@ -182,6 +182,10 @@ export class TerminalTransport {
     const socket = this.socket;
     if (!socket || socket.readyState !== SOCKET_OPEN) {
       if (socket && socket.readyState === SOCKET_CONNECTING) {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.onerror = null;
         socket.close(NORMAL_CLOSURE);
       }
       this.openSocket();

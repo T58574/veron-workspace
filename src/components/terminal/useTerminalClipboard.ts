@@ -39,9 +39,19 @@ export function useTerminalClipboard({
 }: UseTerminalClipboardProps) {
   const isUploadingRef = useRef(false);
   const isPastingRef = useRef(false);
+  const pasteResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPasteTimeRef = useRef(0);
   const performPasteRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const capturePathFormatRef = useRef(capturePathFormat);
+
+  useEffect(() => {
+    return () => {
+      if (pasteResetTimerRef.current) {
+        clearTimeout(pasteResetTimerRef.current);
+        pasteResetTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     capturePathFormatRef.current = capturePathFormat;
@@ -147,8 +157,10 @@ export function useTerminalClipboard({
     } catch (err) {
       console.error('Failed to paste from clipboard:', err);
     } finally {
-      setTimeout(() => {
+      if (pasteResetTimerRef.current) clearTimeout(pasteResetTimerRef.current);
+      pasteResetTimerRef.current = setTimeout(() => {
         isPastingRef.current = false;
+        pasteResetTimerRef.current = null;
       }, 100);
     }
   }, [tryReadClipboardImage, pasteTextToTerminal]);
@@ -211,8 +223,10 @@ export function useTerminalClipboard({
           return;
         }
       } finally {
-        setTimeout(() => {
+        if (pasteResetTimerRef.current) clearTimeout(pasteResetTimerRef.current);
+        pasteResetTimerRef.current = setTimeout(() => {
           isPastingRef.current = false;
+          pasteResetTimerRef.current = null;
         }, 100);
       }
     };

@@ -160,7 +160,11 @@ fn write_atomic_bytes(path: &Path, data: &[u8]) -> Result<(), StorageError> {
         let _ = crate::win_platform::restrict_path_to_current_user(parent);
     }
 
-    let temp_path = path.with_extension("json.tmp");
+    let temp_path = PathBuf::from(format!(
+        "{}.{}.tmp",
+        path.display(),
+        uuid::Uuid::new_v4().simple()
+    ));
     std::fs::write(&temp_path, data).map_err(|err| StorageError::Io {
         path: path.to_path_buf(),
         reason: err.to_string(),
@@ -193,6 +197,14 @@ fn read_or_quarantine<T: DeserializeOwned + Serialize>(
     match read_json_encrypted(path, vault) {
         Ok(value) => Ok(value),
         Err(err @ StorageError::Corrupt { .. }) => {
+            if vault.is_ephemeral() {
+                tracing::warn!(
+                    "{} could not be decrypted with ephemeral fallback vault (leaving file untouched): {}",
+                    path.display(),
+                    err
+                );
+                return Ok(None);
+            }
             let backup = quarantine(path);
             match &backup {
                 Some(backup) => tracing::warn!(

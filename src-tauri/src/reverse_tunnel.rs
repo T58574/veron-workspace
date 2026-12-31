@@ -5,7 +5,7 @@
 //! the system tray or headless `--daemon` mode without an open SSH terminal tab.
 
 use crate::session::{RemoteServer, SessionManager};
-use crate::ssh::{shell_escape, ssh_binary, SshOptions};
+use crate::ssh::{ssh_binary, SshOptions};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -261,12 +261,11 @@ pub fn prepare_remote_tunnel(
     token: Option<&str>,
     preferred_port: u16,
 ) -> u16 {
-    let token_step = match token.filter(|t| !t.trim().is_empty()) {
-        Some(t) => format!(
-            "(umask 077 && printf '%s' {} > ~/.veron/token) && ",
-            shell_escape(t)
-        ),
-        None => String::new(),
+    let clean_token = token.filter(|t| !t.trim().is_empty());
+    let token_step = if clean_token.is_some() {
+        "(umask 077 && cat > ~/.veron/token) && "
+    } else {
+        ""
     };
     let end_port = preferred_port.saturating_add(32);
     let remote_cmd = format!(
@@ -295,14 +294,33 @@ for p in [pref]+list(range(pref+1,pref+33))+[0]:\n\
         cmd.creation_flags(crate::pty::CREATE_NO_WINDOW);
     }
     cmd.arg(remote_cmd)
-        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-    match cmd.output() {
-        Ok(out) if out.status.success() => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            parse_remote_port_output(&stdout, preferred_port)
+    if let Some(tok) = clean_token {
+        cmd.stdin(std::process::Stdio::piped());
+        let Ok(mut child) = cmd.spawn() else {
+            return preferred_port;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = stdin.write_all(tok.as_bytes());
         }
-        _ => preferred_port,
+        match child.wait_with_output() {
+            Ok(out) if out.status.success() => {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                parse_remote_port_output(&stdout, preferred_port)
+            }
+            _ => preferred_port,
+        }
+    } else {
+        cmd.stdin(std::process::Stdio::null());
+        match cmd.output() {
+            Ok(out) if out.status.success() => {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                parse_remote_port_output(&stdout, preferred_port)
+            }
+            _ => preferred_port,
+        }
     }
 }
 

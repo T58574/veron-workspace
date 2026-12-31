@@ -143,19 +143,25 @@ pub fn extract_process_from_title(title: &str) -> Option<String> {
 }
 
 /// Patterns produced by OpenSSH client when a connection is dropped or reset.
+/// Matches only genuine OpenSSH client disconnect lines anchored to the start
+/// of a line so normal terminal output or logs never kill live sessions.
 pub fn is_ssh_disconnect_output(data: &[u8]) -> bool {
-    const PATTERNS: &[&[u8]] = &[
+    const LINE_PREFIXES: &[&[u8]] = &[
         b"client_loop: send disconnect",
-        b"packet_write_wait: Connection to",
-        b"closed by remote host",
-        b"Connection closed by",
-        b"Connection reset by peer",
+        b"packet_write_wait: Connection to ",
         b"Timeout, server ",
-        b"ssh: connect to host",
+        b"ssh: connect to host ",
     ];
+    const CLOSED_SUFFIX: &[u8] = b" closed by remote host";
 
-    for pat in PATTERNS {
-        if data.windows(pat.len()).any(|w| w == *pat) {
+    for raw_line in data.split(|&b| b == b'\n' || b == b'\r') {
+        let line = raw_line;
+        if LINE_PREFIXES.iter().any(|p| line.starts_with(p)) {
+            return true;
+        }
+        if line.starts_with(b"Connection to ")
+            && line.windows(CLOSED_SUFFIX.len()).any(|w| w == CLOSED_SUFFIX)
+        {
             return true;
         }
     }
@@ -170,8 +176,8 @@ pub fn is_ssh_disconnect_output(data: &[u8]) -> bool {
 /// "alive", `try_wait` returns `None`, and auto-reconnect never triggers.
 ///
 /// By detecting the OpenSSH disconnect signature in the output stream, we can
-/// immediately mark the session as failed, store code 255, and forcibly kill
-/// the dead `ssh.exe` process so ports and handles are freed.
+/// wait briefly to see if ssh exits on its own, and otherwise mark the session
+/// as failed, store code 255, and terminate the hung process off the async runtime.
 fn spawn_ssh_disconnect_watcher(
     mut output_rx: broadcast::Receiver<crate::session::OutputChunk>,
     pty: Arc<Mutex<PtyInstance>>,
@@ -179,7 +185,7 @@ fn spawn_ssh_disconnect_watcher(
     session_id: String,
 ) {
     tokio::spawn(async move {
-        let mut tail: Vec<u8> = Vec::with_capacity(128);
+        let mut tail: Vec<u8> = Vec::with_capacity(256);
 
         loop {
             match output_rx.recv().await {
@@ -188,18 +194,28 @@ fn spawn_ssh_disconnect_watcher(
                     combined.extend_from_slice(&chunk.data);
 
                     if is_ssh_disconnect_output(&combined) {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        let exited = pty.lock().try_wait();
+                        if let Some(code) = exited {
+                            last_exit_code.store(code, std::sync::atomic::Ordering::Relaxed);
+                            break;
+                        }
                         tracing::warn!(
                             "SSH disconnect detected in session {} output. Terminating hung process.",
                             session_id
                         );
                         last_exit_code.store(255, std::sync::atomic::Ordering::Relaxed);
-                        let mut p = pty.lock();
-                        p.running.store(false, std::sync::atomic::Ordering::Relaxed);
-                        p.kill();
+                        let pty_kill = Arc::clone(&pty);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let mut p = pty_kill.lock();
+                            p.running.store(false, std::sync::atomic::Ordering::Relaxed);
+                            p.kill();
+                        })
+                        .await;
                         break;
                     }
 
-                    let keep_len = chunk.data.len().min(64);
+                    let keep_len = chunk.data.len().min(128);
                     tail.clear();
                     tail.extend_from_slice(&chunk.data[chunk.data.len() - keep_len..]);
                 }

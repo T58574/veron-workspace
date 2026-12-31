@@ -36,6 +36,7 @@ const KEY_MAGIC_RAW: &[u8; 4] = b"VRK1";
 #[derive(Clone)]
 pub struct StateVault {
     key: [u8; KEY_LEN],
+    ephemeral: bool,
 }
 
 impl std::fmt::Debug for StateVault {
@@ -57,21 +58,35 @@ impl StateVault {
             let raw = std::fs::read(&key_path)
                 .map_err(|e| format!("Failed to read {}: {}", key_path.display(), e))?;
             let key = unwrap_key(&raw)?;
-            return Ok(Self { key });
+            return Ok(Self {
+                key,
+                ephemeral: false,
+            });
         }
 
         let mut key = [0u8; KEY_LEN];
         rand::rng().fill_bytes(&mut key);
         let wrapped = wrap_key(&key)?;
         write_secret_file(&key_path, &wrapped)?;
-        Ok(Self { key })
+        Ok(Self {
+            key,
+            ephemeral: false,
+        })
     }
 
     /// Creates an in-memory vault with a fresh random key (used in tests or fallback).
     pub fn ephemeral() -> Self {
         let mut key = [0u8; KEY_LEN];
         rand::rng().fill_bytes(&mut key);
-        Self { key }
+        Self {
+            key,
+            ephemeral: true,
+        }
+    }
+
+    /// Returns true if this vault uses a temporary in-memory key rather than a persisted master key.
+    pub fn is_ephemeral(&self) -> bool {
+        self.ephemeral
     }
 
     /// Returns true if `bytes` start with the encrypted `VRN1` header.

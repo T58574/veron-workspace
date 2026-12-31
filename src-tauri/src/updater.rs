@@ -13,9 +13,9 @@ use futures::StreamExt;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -281,7 +281,7 @@ impl UpdaterManager {
             st.total_bytes = total;
         }
 
-        let _ = std::fs::create_dir_all(&self.updates_dir);
+        let _ = tokio::fs::create_dir_all(&self.updates_dir).await;
         let safe_ver: String = version
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
@@ -290,7 +290,7 @@ impl UpdaterManager {
         let target_path = self.updates_dir.join(format!("Veron-{safe_ver}.{ext}"));
         let tmp_path = target_path.with_extension(format!("{ext}.part"));
 
-        let mut file = match std::fs::File::create(&tmp_path) {
+        let mut file = match tokio::fs::File::create(&tmp_path).await {
             Ok(f) => f,
             Err(e) => {
                 self.set_error(format!("Failed to create staging file: {e}"));
@@ -305,8 +305,8 @@ impl UpdaterManager {
         while let Some(chunk_res) = stream.next().await {
             match chunk_res {
                 Ok(chunk) => {
-                    if let Err(e) = file.write_all(&chunk) {
-                        let _ = std::fs::remove_file(&tmp_path);
+                    if let Err(e) = file.write_all(&chunk).await {
+                        let _ = tokio::fs::remove_file(&tmp_path).await;
                         self.set_error(format!("Disk write error: {e}"));
                         return;
                     }
@@ -322,13 +322,13 @@ impl UpdaterManager {
                     st.percent = pct;
                 }
                 Err(e) => {
-                    let _ = std::fs::remove_file(&tmp_path);
+                    let _ = tokio::fs::remove_file(&tmp_path).await;
                     self.set_error(format!("Stream interrupted: {e}"));
                     return;
                 }
             }
         }
-        let _ = file.flush();
+        let _ = file.flush().await;
         drop(file);
 
         {
@@ -340,44 +340,59 @@ impl UpdaterManager {
         let digest_bytes = hasher.finalize();
         let actual_hex = hex_encode(&digest_bytes);
 
-        if !expected_sha256.trim().is_empty()
-            && !actual_hex.eq_ignore_ascii_case(expected_sha256.trim())
-        {
-            let _ = std::fs::remove_file(&tmp_path);
+        let expected = expected_sha256.trim();
+        let valid_sha = expected.len() == 64 && expected.chars().all(|c| c.is_ascii_hexdigit());
+        if !valid_sha {
+            if !cfg!(debug_assertions) {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                self.set_error("Update manifest is missing a valid SHA-256 checksum".to_string());
+                return;
+            }
+        } else if !actual_hex.eq_ignore_ascii_case(expected) {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
             self.set_error(format!(
                 "SHA-256 mismatch (expected {}, got {})",
-                expected_sha256.trim(),
-                actual_hex
+                expected, actual_hex
             ));
             return;
         }
 
         if let Some(pubkey_b64) = COMPILE_TIME_PUBKEY_B64.filter(|s| !s.trim().is_empty()) {
             let Some(ref sig_b64) = signature else {
-                let _ = std::fs::remove_file(&tmp_path);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
                 self.set_error("Update manifest is missing Ed25519 signature".to_string());
                 return;
             };
             if let Err(e) = verify_ed25519_digest(pubkey_b64, sig_b64, &digest_bytes) {
-                let _ = std::fs::remove_file(&tmp_path);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
                 self.set_error(format!("Signature verification failed: {e}"));
                 return;
             }
         }
 
-        let _ = std::fs::remove_file(&target_path);
-        if let Err(e) = std::fs::rename(&tmp_path, &target_path) {
-            let _ = std::fs::remove_file(&tmp_path);
+        let _ = tokio::fs::remove_file(&target_path).await;
+        if let Err(e) = tokio::fs::rename(&tmp_path, &target_path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
             self.set_error(format!("Failed to finalize staged update: {e}"));
             return;
         }
 
         // For portable ZIP archives, extract `veron.exe` into `veron-update.exe`.
         let final_path = if install_mode == InstallMode::Portable && ext == "zip" {
-            match extract_portable_exe(&target_path, &self.updates_dir) {
-                Ok(p) => p,
-                Err(e) => {
+            let target_clone = target_path.clone();
+            let updates_dir_clone = self.updates_dir.clone();
+            match tokio::task::spawn_blocking(move || {
+                extract_portable_exe(&target_clone, &updates_dir_clone)
+            })
+            .await
+            {
+                Ok(Ok(p)) => p,
+                Ok(Err(e)) => {
                     self.set_error(format!("Failed to extract portable update: {e}"));
+                    return;
+                }
+                Err(e) => {
+                    self.set_error(format!("Extract task failed: {e}"));
                     return;
                 }
             }
@@ -421,12 +436,21 @@ impl UpdaterManager {
                     use std::os::windows::process::CommandExt;
                     cmd.creation_flags(0x00000008 | crate::pty::CREATE_NO_WINDOW);
                 }
-                cmd.spawn()
-                    .map_err(|e| format!("Failed to launch installer: {e}"))?;
+                if let Err(e) = cmd.spawn() {
+                    let msg = format!("Failed to launch installer: {e}");
+                    self.set_error(msg.clone());
+                    return Err(msg);
+                }
             }
             InstallMode::Portable => {
-                let current_exe = std::env::current_exe()
-                    .map_err(|e| format!("Cannot resolve current exe: {e}"))?;
+                let current_exe = match std::env::current_exe() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let msg = format!("Cannot resolve current exe: {e}");
+                        self.set_error(msg.clone());
+                        return Err(msg);
+                    }
+                };
                 let pid = std::process::id();
                 let mut cmd = std::process::Command::new(&ready_path);
                 cmd.args([
@@ -439,8 +463,11 @@ impl UpdaterManager {
                     use std::os::windows::process::CommandExt;
                     cmd.creation_flags(0x00000008 | crate::pty::CREATE_NO_WINDOW);
                 }
-                cmd.spawn()
-                    .map_err(|e| format!("Failed to launch portable updater: {e}"))?;
+                if let Err(e) = cmd.spawn() {
+                    let msg = format!("Failed to launch portable updater: {e}");
+                    self.set_error(msg.clone());
+                    return Err(msg);
+                }
             }
         }
 
