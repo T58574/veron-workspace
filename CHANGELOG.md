@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **agy:** Moved the 3-bar context and quota strip (`CTX` | `5h` | `7d`) back out of the global TopBar and into individual SSH terminal panes (only rendered for live SSH sessions) so each bar clearly belongs to its pane.
+- **voice:** Switched TinyASR dictation from live keystroke diff streaming to preview-then-insert (live preview in the compact overlay pill, single paced UTF-16 `SendInput` insertion after release) and suppressed full-screen edge glow strips during dictation.
+- **voice:** Changed default `en-ru-uk` recognition languages from `auto` to `ru,en` and replaced the single-language dropdown with per-pack language toggle chips.
+- **updater:** Added a shared reactive updater store and inline update actions (download, live progress bar, release notes, and Update & Restart) directly inside Settings → General so manual checks no longer wait for the top banner to poll.
+
+### Fixed
+
+- **voice:** Reworked the Win32 `WH_KEYBOARD_LL` Push-to-Talk hook to be lock-free, use live `GetAsyncKeyState` modifier checks, never swallow standalone modifiers or chords (`Alt+Shift`, `Ctrl+Shift`, `Shift+Backquote`), replay quick taps (<180 ms) on non-modifier triggers, and avoid committing standalone modifiers prematurely in the hotkey recorder.
+- **updater:** Preserved an already-downloaded `ready` update state when re-checking the same release version instead of forcing a re-download.
+
 ## [3.1.1] - 2026-12-31
 
 ### Changed
