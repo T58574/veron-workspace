@@ -132,14 +132,8 @@ pub fn upsert_marked_block(existing: &str, marker: &str, body: Option<&str>) -> 
 pub fn bridge_instructions_block() -> &'static str {
     concat!(
         "## Veron Bridge CLI (`veron-bridge`)\n",
-        "- Veron keeps a reverse SSH tunnel to the user's Windows PC on `127.0.0.1:<port>` (read the active port from `~/.veron/tunnel_port`, fallback `4567`; token in `~/.veron/token`). `veron-bridge` reads both automatically on every call:\n",
-        "  - `veron-bridge veron-status` — check if the PC reverse tunnel is online and authorized.\n",
-        "  - `veron-bridge pc-exec \"<PowerShell>\" [--timeout 25] [--cwd \"<dir>\"]` — run a one-shot PowerShell command on the Windows PC.\n",
-        "  - `veron-bridge pc-open \"<url_or_path>\"` — open a URL or desktop app on the Windows PC.\n",
-        "  - `veron-bridge pc-screen [--out <path>] [--tg]` — capture a JPEG screenshot of the Windows PC.\n",
-        "  - `veron-bridge tg-send [--text \"...\"] [--file <path>] [--photo <path>]` — send a message, file, or photo to Telegram (when configured).\n",
-        "  - `veron-bridge remind \"<when>\" \"<text>\"` / `remind --list` — schedule zero-token Telegram reminders.\n",
-        "  - `veron-bridge mind <status|context|log|path>` — read or append cross-session memory in `~/.local/share/veron-mind/`."
+        "- Reverse SSH tunnel to the user's Windows PC (`127.0.0.1:<port>` from `~/.veron/tunnel_port`, fallback `4567`; token in `~/.veron/token` — auto-loaded on every call).\n",
+        "- Subcommands (`veron-bridge --help` for flags): `veron-status`, `pc-exec \"<PS>\" [--timeout 25] [--cwd \"<dir>\"]`, `pc-git`, `pc-cargo`, `pc-read`, `pc-open \"<url|path>\"`, `pc-screen [--out <path>] [--tg]`, `tg-send [--text \"...\"] [--file <p>] [--photo <p>]`, `remind \"<when>\" \"<text>\"` / `--list`, `mind <status|context|log|path>`."
     )
 }
 
@@ -147,19 +141,22 @@ pub fn bridge_instructions_block() -> &'static str {
 pub fn mcp_instructions_block(enable_pc: bool, enable_browser: bool) -> String {
     let mut lines = vec![
         "## Veron PC Control & Browser MCP".to_string(),
-        "- Connected MCP servers (configured from Veron Settings -> Agent Control):".to_string(),
+        "- Connected MCP servers (tool catalogs and schemas are exposed directly by MCP; configured in Veron Settings -> Agent Control):".to_string(),
     ];
     if enable_pc {
-        lines.push("  - `veron-pc` (`veron-bridge mcp`): desktop control over the reverse tunnel (`pc_status`, `pc_monitors`, `pc_screenshot`, `pc_windows`, `pc_focus_window`, `pc_window_op`, `pc_launch`, `pc_sense`, `pc_click_mark`, `pc_ui_tree`, `pc_ui_click`, `pc_ui_set`, `pc_ocr`, `pc_ocr_click`, `pc_find_image`, `pc_snap_diff`, `pc_click_and_diff`, `pc_batch`, `pc_click`, `pc_move`, `pc_drag`, `pc_scroll`, `pc_type`, `pc_key`, `pc_release_all`, `pc_clipboard_get`, `pc_clipboard_set`, `pc_exec`, `pc_browser_status`, `pc_browser_start`, `pc_browser_stop`).".to_string());
+        lines.push(
+            "  - `veron-pc` (`veron-bridge mcp`): Windows desktop control over the reverse tunnel."
+                .to_string(),
+        );
         lines.push("    - Prefer `pc_sense` + `pc_click_mark` (UIA + WinRT OCR + optional Set-of-Mark JPEG) and `pc_launch` / `pc_window_op` over blind coordinate clicking or PowerShell wrappers.".to_string());
-        lines.push("    - When falling back to pixel coordinates, call `pc_screenshot` first and use `coord_space: \"capture\"` so click coordinates match the returned image pixels regardless of DPI scaling.".to_string());
-        lines.push("    - Use `pc_type` for Unicode text (handles non-ASCII layouts without clobbering the clipboard) and `pc_key` for scancode hotkeys.".to_string());
+        lines.push("    - For pixel fallbacks, call `pc_screenshot` first and pass `coord_space: \"capture\"` so coordinates match image pixels regardless of DPI scaling.".to_string());
+        lines.push("    - Use `pc_type` for Unicode text (avoids clipboard clobber) and `pc_key` for scancode hotkeys.".to_string());
     }
     if enable_browser {
-        lines.push("  - `veron-browser` (`veron-bridge playwright-mcp`): Playwright MCP attached to Veron's isolated visible Chromium profile via an ephemeral loopback CDP proxy (reads `~/.veron/tunnel_port` and `~/.veron/token` live).".to_string());
-        lines.push("    - Prefer `veron-browser` accessibility snapshots (`browser_snapshot`) over repeated screenshots to save tokens when automating websites, logins, or interactive UIs.".to_string());
+        lines.push("  - `veron-browser` (`veron-bridge playwright-mcp`): Playwright MCP on Veron's isolated visible Chromium profile via loopback CDP proxy (`~/.veron/tunnel_port` + `~/.veron/token`).".to_string());
+        lines.push("    - Prefer scoped `browser_snapshot`, `browser_evaluate`, or `browser_find` over repeated screenshots or full page dumps.".to_string());
     }
-    lines.push("- Safety boundary: if any `veron-pc` or `veron-browser` tool returns HTTP `403` / disabled (capability toggled off or global kill-switch triggered), stop and ask the user to re-enable it in Veron Settings. Never bypass disabled control toggles through `pc_exec` or PowerShell.".to_string());
+    lines.push("- Safety boundary: if any `veron-pc` or `veron-browser` tool returns HTTP `403` / disabled (capability toggled off or global kill-switch), stop and ask the user to re-enable it in Veron Settings. Never bypass disabled toggles via `pc_exec` or PowerShell.".to_string());
     lines.join("\n")
 }
 
@@ -317,6 +314,63 @@ mod tests {
         assert_eq!(
             fresh,
             "<!-- veron:bridge:begin -->\ncli\n<!-- veron:bridge:end -->\n"
+        );
+    }
+
+    #[test]
+    fn test_mcp_instructions_block_compact_and_preserves_rules() {
+        let both = mcp_instructions_block(true, true);
+        for required in [
+            "veron-pc",
+            "veron-browser",
+            "pc_sense",
+            "coord_space: \"capture\"",
+            "pc_type",
+            "browser_snapshot",
+            "403",
+        ] {
+            assert!(both.contains(required), "missing {required}");
+        }
+        for redundant in [
+            "pc_monitors",
+            "pc_release_all",
+            "pc_snap_diff",
+            "pc_browser_stop",
+        ] {
+            assert!(!both.contains(redundant), "unexpected {redundant}");
+        }
+        assert!(
+            both.len() < 1300,
+            "mcp_instructions_block too long: {} bytes",
+            both.len()
+        );
+
+        let pc_only = mcp_instructions_block(true, false);
+        assert!(pc_only.contains("`veron-pc`"));
+        assert!(!pc_only.contains("`veron-browser` (`veron-bridge playwright-mcp`)"));
+
+        let browser_only = mcp_instructions_block(false, true);
+        assert!(!browser_only.contains("`veron-pc` (`veron-bridge mcp`)"));
+        assert!(browser_only.contains("`veron-browser`"));
+    }
+
+    #[test]
+    fn test_bridge_instructions_block_is_compact() {
+        let block = bridge_instructions_block();
+        for required in [
+            "veron-status",
+            "pc-exec",
+            "pc-git",
+            "pc-cargo",
+            "pc-read",
+            "mind",
+        ] {
+            assert!(block.contains(required), "missing {required}");
+        }
+        assert!(
+            block.len() < 650,
+            "bridge_instructions_block too long: {} bytes",
+            block.len()
         );
     }
 }
