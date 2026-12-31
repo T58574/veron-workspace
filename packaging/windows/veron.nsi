@@ -1,12 +1,12 @@
 ; Veron Desktop Windows Installer (NSIS Modern UI 2)
-; Build with: makensis /DVERSION=3.1.0 packaging/windows/veron.nsi
+; Build with: makensis /DVERSION=3.1.1 packaging/windows/veron.nsi
 
 Unicode True
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "3.1.0"
+  !define VERSION "3.1.1"
 !endif
 
 !ifndef BUILD_DIR
