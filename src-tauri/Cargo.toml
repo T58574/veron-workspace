@@ -42,7 +42,7 @@ rand = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "socks", "gzip"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
-tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+tinyasr = "0.1.0"
 cpal = "0.15"
 
 [target.'cfg(windows)'.dependencies]

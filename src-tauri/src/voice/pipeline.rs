@@ -19,7 +19,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MAX_DICTATION_SECS: u64 = 120;
-const LID_BUFFER_SAMPLES: usize = 12_800; // 0.8s @ 16 kHz
 const PARTIAL_THROTTLE_MS: u64 = 80;
 const DEVICES_CACHE_TTL_SECS: u64 = 10;
 
@@ -279,18 +278,16 @@ impl VoiceManager {
         let requested_lang = settings.voice_language.trim().to_ascii_lowercase();
         let auto_lang = requested_lang.is_empty() || requested_lang == "auto";
 
-        let mut lid_buf: Vec<f32> = Vec::new();
-        let mut session: Option<tinyasr::Session<'_>> = None;
-        if !auto_lang {
-            match tinyasr::Session::new(&models.asr, &requested_lang, tinyasr::Options::default()) {
-                Ok(s) => session = Some(s),
-                Err(e) => tracing::warn!(
-                    "Failed to start TinyASR session for '{}': {}",
-                    requested_lang,
-                    e
-                ),
-            }
-        }
+        let all_langs = models.asr.langs();
+        let mut session = if auto_lang {
+            tinyasr::Session::new(&models.asr, &all_langs, tinyasr::Options::default())
+        } else {
+            tinyasr::Session::new(
+                &models.asr,
+                &[requested_lang.as_str()],
+                tinyasr::Options::default(),
+            )
+        };
 
         let mut committed_text = String::new();
         let mut open_emitted = String::new();
@@ -369,6 +366,9 @@ impl VoiceManager {
                         *pending = None;
                         flush_partial(&next, open_emitted, last_inject);
                     }
+                    tinyasr::Event::Language(lang) => {
+                        tracing::debug!("TinyASR detected language: {}", lang);
+                    }
                     tinyasr::Event::Eou { .. } => {}
                 }
             }
@@ -389,37 +389,15 @@ impl VoiceManager {
             }
             match audio_rx.recv_timeout(Duration::from_millis(40)) {
                 Ok(chunk) => {
-                    if let Some(ref mut s) = session {
-                        let events = s.push(&chunk);
-                        apply_events(
-                            events,
-                            &mut committed_text,
-                            &mut open_emitted,
-                            &mut pending_partial,
-                            false,
-                            &mut last_partial_inject,
-                        );
-                    } else if auto_lang {
-                        lid_buf.extend_from_slice(&chunk);
-                        if lid_buf.len() >= LID_BUFFER_SAMPLES {
-                            let lang = detect_lang(&models, &lid_buf);
-                            if let Ok(mut s) =
-                                tinyasr::Session::new(&models.asr, &lang, tinyasr::Options::default())
-                            {
-                                let events = s.push(&lid_buf);
-                                apply_events(
-                                    events,
-                                    &mut committed_text,
-                                    &mut open_emitted,
-                                    &mut pending_partial,
-                                    true,
-                                    &mut last_partial_inject,
-                                );
-                                session = Some(s);
-                            }
-                            lid_buf.clear();
-                        }
-                    }
+                    let events = session.push(&chunk);
+                    apply_events(
+                        events,
+                        &mut committed_text,
+                        &mut open_emitted,
+                        &mut pending_partial,
+                        false,
+                        &mut last_partial_inject,
+                    );
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -431,43 +409,9 @@ impl VoiceManager {
 
         // Drain any remaining queued audio.
         while let Ok(chunk) = audio_rx.try_recv() {
-            if let Some(ref mut s) = session {
-                let events = s.push(&chunk);
-                apply_events(
-                    events,
-                    &mut committed_text,
-                    &mut open_emitted,
-                    &mut pending_partial,
-                    true,
-                    &mut last_partial_inject,
-                );
-            } else if auto_lang {
-                lid_buf.extend_from_slice(&chunk);
-            }
-        }
-
-        // Handle short utterances that released before LID threshold.
-        if session.is_none() && auto_lang && !lid_buf.is_empty() {
-            let lang = detect_lang(&models, &lid_buf);
-            if let Ok(mut s) = tinyasr::Session::new(&models.asr, &lang, tinyasr::Options::default())
-            {
-                let events = s.push(&lid_buf);
-                apply_events(
-                    events,
-                    &mut committed_text,
-                    &mut open_emitted,
-                    &mut pending_partial,
-                    true,
-                    &mut last_partial_inject,
-                );
-                session = Some(s);
-            }
-        }
-
-        if let Some(mut s) = session {
-            let final_events = s.finish();
+            let events = session.push(&chunk);
             apply_events(
-                final_events,
+                events,
                 &mut committed_text,
                 &mut open_emitted,
                 &mut pending_partial,
@@ -476,6 +420,16 @@ impl VoiceManager {
             );
         }
 
+        let final_events = session.finish();
+        apply_events(
+            final_events,
+            &mut committed_text,
+            &mut open_emitted,
+            &mut pending_partial,
+            true,
+            &mut last_partial_inject,
+        );
+
         if !committed_text.trim().is_empty() {
             *self.last_transcript.write() = committed_text.trim().to_string();
         }
@@ -483,19 +437,5 @@ impl VoiceManager {
         if settings.voice_overlay_enabled {
             crate::control::overlay::clear_voice();
         }
-    }
-}
-
-fn detect_lang(models: &LoadedVoiceModels, audio: &[f32]) -> String {
-    let langs = models.asr.langs();
-    if let Some(ref lid) = models.lid {
-        if let Some((detected, _prob)) = lid.detect(audio, &langs) {
-            return detected;
-        }
-    }
-    if langs.contains(&"ru") {
-        "ru".to_string()
-    } else {
-        langs.first().copied().unwrap_or("en").to_string()
     }
 }
