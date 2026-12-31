@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-31
+
 ### Added
 
 - **voice:** Local real-time voice input & transcription via `TelegramMessenger/TinyASR` (`en-ru-uk` and 9 additional INT4 packs + Silero VAD + `tinylid`). Automatically downloads from HuggingFace when enabled in Settings → Voice, supports a configurable global Push-to-Talk hotkey (`RightCtrl`, `F8`, `Ctrl+Space`, etc., or interactive key recorder), streams live diff-based text via `SendInput` into Veron terminals or any background Windows application, and displays a click-through on-screen indicator pill.
