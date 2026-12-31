@@ -118,15 +118,40 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## 6. Versioning & Releases
 
-Releases are **automated after green CI on push to `main`** via [.github/workflows/auto-release.yml](.github/workflows/auto-release.yml) (`workflow_run` on `CI`):
+Releases are **manual and on explicit user request only**. Pushes to `main` run [ci.yml](.github/workflows/ci.yml) (`frontend` + `rust-desktop`) only — they do **not** auto-bump versions or publish releases.
 
-- **Do NOT manually bump versions or push `vX.Y.Z` tags** to trigger a release. Pushing a tag alone does **not** run [.github/workflows/release-windows.yml](.github/workflows/release-windows.yml) (it only accepts `workflow_call` and `workflow_dispatch`).
-- Docs-only commits (`**.md`, `docs/**`) are ignored by [ci.yml](.github/workflows/ci.yml) and therefore do not trigger CI or auto-release.
-- On a passing push `CI` run on `main`, `auto-release.yml` checks that `HEAD` is still the tip of `main`, runs `scripts/bump-version.mjs --auto`, commits `chore(release): bump version to <X.Y.Z>`, tags `v<X.Y.Z>`, and builds/publishes the Windows installer and Linux bridge.
-- `auto-release.yml` **skips** a push when:
-  - the `HEAD` commit subject starts with `chore(release):`,
-  - the `HEAD` commit message contains `[skip release]`, `[no release]`, or `[skip ci]`, or
-  - `HEAD` already has a `vX.Y.Z` tag.
-- Use `[skip release]` in the commit body for docs, formatting, or follow-up cleanup commits that should not cut a new release.
-- Always pull/rebase `origin/main` **before** pushing, and pass `npm run verify` + `cargo fmt --check` locally so the auto-release does not build from a failing commit or get triggered by a merge commit.
-- If a specific commit/tag genuinely needs a manual build without auto-bumping, run `release-windows.yml` via `workflow_dispatch` (or `gh workflow run release-windows.yml`).
+### Local Windows Build & Test Loop (before releasing)
+Keep a persistent checkout at `C:\dev\veron-workspace` on the Windows PC so `node_modules/` and `src-tauri/target/release/` stay warm for fast incremental builds:
+
+1. Commit and push changes directly to `main` (no extra branches needed).
+2. Pull and build on the Windows PC (via `veron-bridge pc-exec` or directly in PowerShell):
+   ```powershell
+   git -C C:\dev\veron-workspace pull --rebase
+   npm --prefix C:\dev\veron-workspace run build
+   cargo build --release --manifest-path C:\dev\veron-workspace\src-tauri\Cargo.toml
+   ```
+   When Rust code changed, also run:
+   ```powershell
+   cargo fmt --manifest-path C:\dev\veron-workspace\src-tauri\Cargo.toml --check
+   cargo clippy --manifest-path C:\dev\veron-workspace\src-tauri\Cargo.toml --all-targets -- -D warnings
+   cargo test --manifest-path C:\dev\veron-workspace\src-tauri\Cargo.toml
+   ```
+3. Test the built binary `C:\dev\veron-workspace\src-tauri\target\release\veron.exe`:
+   - **Side-by-side:** launch with `--port 4568 --data-dir C:\dev\veron-workspace\.dev-data`.
+   - **In-place:** run `veron.exe --apply-update <pid> "%LOCALAPPDATA%\Veron\veron.exe"` followed by `POST /api/system/shutdown` so live sessions snapshot and restore cleanly.
+
+### Cutting a Release (only after explicit user confirmation)
+1. Ensure `main` is synced (`git pull --rebase origin main`) and verification gates pass.
+2. Bump all tracked release files (`package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `packaging/windows/veron.nsi`, and `CHANGELOG.md`):
+   ```bash
+   node scripts/bump-version.mjs [patch|minor|major|<X.Y.Z>|--auto]
+   ```
+3. Commit, tag, and push:
+   ```bash
+   git commit -m "chore(release): bump version to <X.Y.Z>"
+   git tag -a v<X.Y.Z> -m "Release v<X.Y.Z>"
+   git push origin main --follow-tags
+   ```
+4. Pushing the `v*` tag triggers [.github/workflows/release-windows.yml](.github/workflows/release-windows.yml) to build and publish the Windows installer, portable ZIP, Linux bridge, and `latest.json` manifest (or run `gh workflow run release-windows.yml` via `workflow_dispatch` for a manual rebuild).
+
+Docs-only commits (`**.md`, `docs/**`) are ignored by [ci.yml](.github/workflows/ci.yml).
