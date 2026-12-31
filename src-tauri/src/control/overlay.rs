@@ -173,10 +173,6 @@ pub fn clear_voice() {
     }
 }
 
-pub fn pulse_active(ttl_ms: u64, label: Option<&str>) {
-    pulse_agent(OverlayKind::Control, ttl_ms, label);
-}
-
 /// Shows or refreshes the native agent overlay in a specific work mode
 /// (`OverlayKind::Observe` or `OverlayKind::Control`).
 pub fn pulse_agent(kind: OverlayKind, ttl_ms: u64, label: Option<&str>) {
@@ -712,14 +708,13 @@ mod win {
             surface: &mut DibSurface,
             x: i32,
             y: i32,
-            r: f32,
-            g: f32,
-            b: f32,
+            color: (f32, f32, f32),
             opacity: f32,
         ) {
             if self.w <= 0 || self.h <= 0 || opacity <= 0.001 {
                 return;
             }
+            let (r, g, b) = color;
             let w_u = self.w as usize;
             let h_u = self.h as usize;
             for py in 0..h_u {
@@ -1476,7 +1471,7 @@ mod win {
             let tr = lerp(accent.0, 1.0, 0.25);
             let tg = lerp(accent.1, 1.0, 0.25);
             let tb = lerp(accent.2, 1.0, 0.25);
-            badge_mask.blit(surface, bx, by, tr, tg, tb, 0.96 * master_alpha);
+            badge_mask.blit(surface, bx, by, (tr, tg, tb), 0.96 * master_alpha);
             cursor_x += chip_w.round() as i32 + badge_gap;
         }
 
@@ -1488,15 +1483,15 @@ mod win {
                 ty += line_gap;
             }
             for run in &line.runs {
-                let (r, g, b, op) = if run.is_muted {
+                let (color, op) = if run.is_muted {
                     // Warm muted ivory (#b0aea5) for live partial speech / idle listening.
-                    (0.70, 0.69, 0.65, 0.84 * master_alpha)
+                    ((0.70, 0.69, 0.65), 0.84 * master_alpha)
                 } else {
                     // Warm bright ivory (#faf9f5) for committed words & active action label.
-                    (0.980, 0.976, 0.961, 0.97 * master_alpha)
+                    ((0.980, 0.976, 0.961), 0.97 * master_alpha)
                 };
                 run.mask
-                    .blit(surface, cursor_x + run.x_offset, ty, r, g, b, op);
+                    .blit(surface, cursor_x + run.x_offset, ty, color, op);
             }
             ty += line.height;
         }
@@ -1823,7 +1818,7 @@ mod tests {
         assert_eq!(st.mode, OverlayMode::Active);
         assert_eq!(st.label, "Inspecting UI");
 
-        pulse_active(5000, Some("Clicking UI"));
+        pulse_agent(OverlayKind::Control, 5000, Some("Clicking UI"));
         let st = get_status();
         assert_eq!(st.kind, OverlayKind::Control);
         assert_eq!(st.label, "Clicking UI");
@@ -1838,7 +1833,7 @@ mod tests {
 
         // Voice preview works even when agent control overlay is disabled.
         set_enabled(false);
-        pulse_active(5000, Some("Should stay off"));
+        pulse_agent(OverlayKind::Control, 5000, Some("Should stay off"));
         assert_eq!(get_status().mode, OverlayMode::Off);
 
         pulse_voice_preview(5000, "hello", "world", Some(0.6));
