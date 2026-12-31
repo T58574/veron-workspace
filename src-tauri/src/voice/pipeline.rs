@@ -1,10 +1,10 @@
-//! Voice dictation runtime manager & live streaming TinyASR pipeline.
+//! Voice dictation runtime manager & preview-then-insert TinyASR pipeline.
 
 use crate::session::SessionManager;
 use crate::voice::audio;
 use crate::voice::hotkey::{spawn_ptt_hotkey, PttEvent, PttHotkeyHandle};
 use crate::voice::inject::{
-    compute_streaming_diff, format_tinyasr_words, inject_diff, release_combo_modifiers,
+    format_tinyasr_words, inject_text, release_combo_modifiers, replay_key_tap, send_menu_mask_key,
 };
 use crate::voice::models::{
     delete_models, dir_size_bytes, download_pack, is_pack_downloaded, load_models_blocking,
@@ -19,8 +19,63 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MAX_DICTATION_SECS: u64 = 120;
-const PARTIAL_THROTTLE_MS: u64 = 80;
+const OVERLAY_DELAY_MS: u64 = 180;
+const OVERLAY_THROTTLE_MS: u64 = 80;
+const OVERLAY_PREVIEW_MAX_CHARS: usize = 120;
 const DEVICES_CACHE_TTL_SECS: u64 = 10;
+
+/// Resolves the allowed TinyASR language subset from a user setting string
+/// (comma-separated codes like `"ru,en"`, `"ru"`, or `"auto"`). Falls back to
+/// all languages in the loaded pack when set to `"auto"` or when no requested
+/// code exists in the pack.
+pub fn resolve_session_langs<'a>(setting: &str, pack_langs: &[&'a str]) -> Vec<&'a str> {
+    let trimmed = setting.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "auto" {
+        return pack_langs.to_vec();
+    }
+
+    let wanted: Vec<&str> = trimmed
+        .split([',', '+', ' ', '\t'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return pack_langs.to_vec();
+    }
+
+    let filtered: Vec<&'a str> = pack_langs
+        .iter()
+        .copied()
+        .filter(|lang| wanted.iter().any(|w| lang.eq_ignore_ascii_case(w)))
+        .collect();
+
+    if filtered.is_empty() {
+        pack_langs.to_vec()
+    } else {
+        filtered
+    }
+}
+
+fn format_preview_tail(committed: &str, open: &str) -> String {
+    let combined = format!("{committed}{open}");
+    let trimmed = combined.trim();
+    if trimmed.is_empty() {
+        return "Listening...".to_string();
+    }
+    let char_count = trimmed.chars().count();
+    if char_count <= OVERLAY_PREVIEW_MAX_CHARS {
+        return trimmed.to_string();
+    }
+    let tail: String = trimmed
+        .chars()
+        .rev()
+        .take(OVERLAY_PREVIEW_MAX_CHARS)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    tail
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceStatusSnapshot {
@@ -267,106 +322,45 @@ impl VoiceManager {
             }
         };
 
-        let (req_ctrl, req_alt, req_shift, req_win) = self.hotkey_handle.current_modifiers();
-        if req_ctrl || req_alt || req_shift || req_win {
-            release_combo_modifiers(req_ctrl, req_alt, req_shift, req_win);
-        }
-
         self.is_listening.store(true, Ordering::Relaxed);
-        if settings.voice_overlay_enabled {
-            crate::control::overlay::pulse_voice(15_000, Some("Listening..."));
-        }
 
         let started = Instant::now();
-        let mut last_partial_inject = Instant::now() - Duration::from_millis(PARTIAL_THROTTLE_MS);
-        let requested_lang = settings.voice_language.trim().to_ascii_lowercase();
-        let auto_lang = requested_lang.is_empty() || requested_lang == "auto";
-
+        let mut overlay_shown = false;
+        let mut last_overlay_update = Instant::now() - Duration::from_millis(OVERLAY_THROTTLE_MS);
         let all_langs = models.asr.langs();
-        let mut session = if auto_lang {
-            tinyasr::Session::new(&models.asr, &all_langs, tinyasr::Options::default())
-        } else {
-            tinyasr::Session::new(
-                &models.asr,
-                &[requested_lang.as_str()],
-                tinyasr::Options::default(),
-            )
-        };
+        let selected_langs = resolve_session_langs(&settings.voice_language, &all_langs);
+        let mut session =
+            tinyasr::Session::new(&models.asr, &selected_langs, tinyasr::Options::default());
 
         let mut committed_text = String::new();
-        let mut open_emitted = String::new();
-        let mut pending_partial: Option<String> = None;
-
-        let flush_partial = |next: &str, open_emitted: &mut String, last_inject: &mut Instant| {
-            let (bs, add) = compute_streaming_diff(open_emitted, next);
-            if bs > 0 || !add.is_empty() {
-                if let Err(e) = inject_diff(bs, &add) {
-                    tracing::warn!("Voice inject_diff (partial) error: {}", e);
-                }
-                *open_emitted = next.to_string();
-                *last_inject = Instant::now();
-                if settings.voice_overlay_enabled {
-                    let preview: String = open_emitted
-                        .chars()
-                        .rev()
-                        .take(28)
-                        .collect::<String>()
-                        .chars()
-                        .rev()
-                        .collect();
-                    crate::control::overlay::pulse_voice(
-                        10_000,
-                        Some(if preview.trim().is_empty() {
-                            "Listening..."
-                        } else {
-                            preview.trim()
-                        }),
-                    );
-                }
-            }
-        };
+        let mut open_partial = String::new();
+        let mut menu_mask_alt = false;
+        let mut overlay_dirty = false;
 
         let apply_events = |events: Vec<tinyasr::Event>,
                             committed: &mut String,
-                            open_emitted: &mut String,
-                            pending: &mut Option<String>,
-                            force_partial: bool,
-                            last_inject: &mut Instant| {
+                            open_partial: &mut String,
+                            dirty: &mut bool| {
             for ev in events {
                 match ev {
                     tinyasr::Event::Commit(words) => {
-                        *pending = None;
                         let need_space = !committed.is_empty() && !committed.ends_with(' ');
                         let seg = format_tinyasr_words(&words, need_space);
-                        let (bs, add) = compute_streaming_diff(open_emitted, &seg);
-                        if let Err(e) = inject_diff(bs, &add) {
-                            tracing::warn!("Voice inject_diff (commit) error: {}", e);
-                        }
                         committed.push_str(&seg);
-                        open_emitted.clear();
+                        open_partial.clear();
+                        *dirty = true;
                     }
                     tinyasr::Event::Replace(words) => {
-                        *pending = None;
-                        let full = format_tinyasr_words(&words, false);
-                        let current = format!("{committed}{open_emitted}");
-                        let (bs, add) = compute_streaming_diff(&current, &full);
-                        let _ = inject_diff(bs, &add);
-                        *committed = full;
-                        open_emitted.clear();
+                        *committed = format_tinyasr_words(&words, false);
+                        open_partial.clear();
+                        *dirty = true;
                     }
                     tinyasr::Event::Partial { open, tail } => {
                         let mut combined = open;
                         combined.extend(tail);
                         let need_space = !committed.is_empty() && !committed.ends_with(' ');
-                        let next = format_tinyasr_words(&combined, need_space);
-                        if !force_partial
-                            && last_inject.elapsed() < Duration::from_millis(PARTIAL_THROTTLE_MS)
-                        {
-                            *pending = Some(next);
-                            continue;
-                        }
-                        *pending = None;
-                        flush_partial(&next, open_emitted, last_inject);
+                        *open_partial = format_tinyasr_words(&combined, need_space);
+                        *dirty = true;
                     }
                     tinyasr::Event::Language(lang) => {
                         tracing::debug!("TinyASR detected language: {}", lang);
@@ -377,26 +371,54 @@ impl VoiceManager {
         };
 
         while started.elapsed() < Duration::from_secs(MAX_DICTATION_SECS) {
-            if let Ok(PttEvent::Released) = ptt_rx.try_recv() {
-                break;
+            match ptt_rx.try_recv() {
+                Ok(PttEvent::Cancelled) => {
+                    drop(capture);
+                    if overlay_shown {
+                        crate::control::overlay::clear_voice();
+                    }
+                    self.is_listening.store(false, Ordering::Relaxed);
+                    return;
+                }
+                Ok(PttEvent::CancelledAndReplayTap(vk)) => {
+                    drop(capture);
+                    if overlay_shown {
+                        crate::control::overlay::clear_voice();
+                    }
+                    self.is_listening.store(false, Ordering::Relaxed);
+                    replay_key_tap(vk);
+                    return;
+                }
+                Ok(PttEvent::Released { menu_mask_alt: m }) => {
+                    menu_mask_alt = m;
+                    break;
+                }
+                Ok(PttEvent::Pressed) | Err(_) => {}
             }
-            if pending_partial.is_some()
-                && last_partial_inject.elapsed() >= Duration::from_millis(PARTIAL_THROTTLE_MS)
+
+            if settings.voice_overlay_enabled
+                && started.elapsed() >= Duration::from_millis(OVERLAY_DELAY_MS)
             {
-                if let Some(next) = pending_partial.take() {
-                    flush_partial(&next, &mut open_emitted, &mut last_partial_inject);
+                let should_show_now = !overlay_shown;
+                let should_refresh = overlay_dirty
+                    && last_overlay_update.elapsed() >= Duration::from_millis(OVERLAY_THROTTLE_MS);
+                if should_show_now || should_refresh {
+                    let preview = format_preview_tail(&committed_text, &open_partial);
+                    crate::control::overlay::pulse_voice(15_000, Some(&preview));
+                    overlay_shown = true;
+                    overlay_dirty = false;
+                    last_overlay_update = Instant::now();
                 }
             }
+
             match audio_rx.recv_timeout(Duration::from_millis(40)) {
                 Ok(chunk) => {
                     let events = session.push(&chunk);
                     apply_events(
                         events,
                         &mut committed_text,
-                        &mut open_emitted,
-                        &mut pending_partial,
-                        false,
-                        &mut last_partial_inject,
+                        &mut open_partial,
+                        &mut overlay_dirty,
                     );
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -413,10 +435,8 @@ impl VoiceManager {
             apply_events(
                 events,
                 &mut committed_text,
-                &mut open_emitted,
-                &mut pending_partial,
-                true,
-                &mut last_partial_inject,
+                &mut open_partial,
+                &mut overlay_dirty,
             );
         }
 
@@ -424,18 +444,60 @@ impl VoiceManager {
         apply_events(
             final_events,
             &mut committed_text,
-            &mut open_emitted,
-            &mut pending_partial,
-            true,
-            &mut last_partial_inject,
+            &mut open_partial,
+            &mut overlay_dirty,
         );
 
-        if !committed_text.trim().is_empty() {
-            *self.last_transcript.write() = committed_text.trim().to_string();
-        }
-        self.is_listening.store(false, Ordering::Relaxed);
-        if settings.voice_overlay_enabled {
+        let final_text = format!("{committed_text}{open_partial}").trim().to_string();
+
+        if overlay_shown {
             crate::control::overlay::clear_voice();
         }
+        self.is_listening.store(false, Ordering::Relaxed);
+
+        if menu_mask_alt {
+            send_menu_mask_key();
+        }
+
+        if !final_text.is_empty() {
+            let (req_ctrl, req_alt, req_shift, req_win) = self.hotkey_handle.current_modifiers();
+            if req_ctrl || req_alt || req_shift || req_win {
+                release_combo_modifiers(req_ctrl, req_alt, req_shift, req_win);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if let Err(e) = inject_text(&final_text) {
+                tracing::warn!("Voice inject_text error: {}", e);
+            }
+            *self.last_transcript.write() = final_text;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_language_subsets_and_fallbacks() {
+        let pack = ["en", "ru", "uk"];
+        assert_eq!(resolve_session_langs("ru,en", &pack), vec!["en", "ru"]);
+        assert_eq!(resolve_session_langs("RU, en", &pack), vec!["en", "ru"]);
+        assert_eq!(resolve_session_langs("ru", &pack), vec!["ru"]);
+        assert_eq!(resolve_session_langs("auto", &pack), vec!["en", "ru", "uk"]);
+        assert_eq!(resolve_session_langs("", &pack), vec!["en", "ru", "uk"]);
+        assert_eq!(
+            resolve_session_langs("ru,en", &["fr", "de"]),
+            vec!["fr", "de"]
+        );
+    }
+
+    #[test]
+    fn formats_preview_tail_for_overlay() {
+        assert_eq!(format_preview_tail("", "  "), "Listening...");
+        assert_eq!(format_preview_tail("hello ", "world"), "hello world");
+
+        let long = "a".repeat(200);
+        let tail = format_preview_tail(&long, "");
+        assert_eq!(tail.chars().count(), OVERLAY_PREVIEW_MAX_CHARS);
     }
 }

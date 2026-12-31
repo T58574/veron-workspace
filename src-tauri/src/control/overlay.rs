@@ -519,8 +519,27 @@ mod win {
         let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640);
         let pad_glow = 10i32;
         let pill_h = 30i32;
-        let (tw, th) = measure_text(label, font);
-        let pill_w = (pill_h + tw + 18).max(110);
+        let max_pill_w = (screen_w * 72 / 100).max(320);
+        let max_text_w = (max_pill_w - pill_h - 18).max(80);
+        let mut display_label = label.to_string();
+        let (mut tw, mut th) = measure_text(&display_label, font);
+        if tw > max_text_w {
+            let chars: Vec<char> = label.chars().collect();
+            let mut keep = chars.len();
+            while keep > 1 {
+                keep -= 1;
+                let suffix: String = chars[chars.len() - keep..].iter().collect();
+                let candidate = format!("…{suffix}");
+                let (cw, ch) = measure_text(&candidate, font);
+                display_label = candidate;
+                tw = cw;
+                th = ch;
+                if cw <= max_text_w {
+                    break;
+                }
+            }
+        }
+        let pill_w = (pill_h + tw + 18).clamp(110, max_pill_w);
         let surf_w = pill_w + pad_glow * 2;
         let surf_h = pill_h + pad_glow * 2;
 
@@ -607,7 +626,7 @@ mod win {
         let ty = (surf_h - (th + 6)) / 2;
         draw_text_mask(
             surface,
-            label,
+            &display_label,
             font,
             tx,
             ty,
@@ -800,7 +819,7 @@ mod win {
             }
 
             let now = now_ms();
-            let (mode, label, edge) = {
+            let (mode, label, show_edge) = {
                 let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
                 let eff = effective_mode(&st, now);
                 if eff == OverlayMode::Off && st.mode != OverlayMode::Off {
@@ -808,7 +827,7 @@ mod win {
                     st.until_ms = 0;
                     st.label.clear();
                 }
-                (eff, st.label.clone(), st.edge)
+                (eff, st.label.clone(), st.edge && !st.voice_active)
             };
 
             if mode == OverlayMode::Off {
@@ -850,7 +869,7 @@ mod win {
                 visible = true;
             }
 
-            if edge {
+            if show_edge {
                 render_edge_strips(&edge_hwnds, mode, t_sec, &mut edge_cache);
                 if !edges_visible {
                     for &eh in &edge_hwnds {

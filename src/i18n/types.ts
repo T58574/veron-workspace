@@ -527,6 +527,7 @@ export interface Translations {
       languageLabel: string;
       languageDesc: string;
       languageAuto: string;
+      languageAll: string;
       modelPackLabel: string;
       modelPackDesc: string;
       deviceLabel: string;

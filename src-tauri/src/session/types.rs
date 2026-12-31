@@ -182,7 +182,7 @@ pub fn default_voice_hotkey() -> Option<String> {
 }
 
 pub fn default_voice_language() -> String {
-    "auto".to_string()
+    "ru,en".to_string()
 }
 
 pub fn default_voice_model_pack() -> String {
@@ -252,7 +252,7 @@ pub struct VeronSettings {
     /// Global push-to-talk hotkey for voice dictation (e.g. "RightCtrl", "F8", "Ctrl+Space").
     #[serde(default = "default_voice_hotkey")]
     pub voice_hotkey: Option<String>,
-    /// Target dictation language ("auto", "ru", "en", "uk", etc.).
+    /// Target dictation languages (comma-separated codes like "ru,en", "ru", "en", or "auto").
     #[serde(default = "default_voice_language")]
     pub voice_language: String,
     /// TinyASR model pack name downloaded from HuggingFace.

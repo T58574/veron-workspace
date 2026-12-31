@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -41,6 +41,61 @@ const MODEL_PACKS: { id: string; label: string }[] = [
   { id: 'zh', label: 'Chinese (ZH)' },
 ];
 
+const LANG_LABELS: Record<string, string> = {
+  en: 'EN',
+  ru: 'RU',
+  uk: 'UK',
+  es: 'ES',
+  it: 'IT',
+  pt: 'PT',
+  fr: 'FR',
+  de: 'DE',
+  pl: 'PL',
+  cs: 'CS',
+  sk: 'SK',
+  bg: 'BG',
+  sr: 'SR',
+  hr: 'HR',
+  bs: 'BS',
+  sl: 'SL',
+  mk: 'MK',
+  nl: 'NL',
+  sv: 'SV',
+  no: 'NO',
+  da: 'DA',
+  is: 'IS',
+  af: 'AF',
+  tr: 'TR',
+  az: 'AZ',
+  ja: 'JA',
+  ko: 'KO',
+  zh: 'ZH',
+};
+
+function isStandaloneModName(name: string): boolean {
+  return (
+    name === 'RightCtrl' ||
+    name === 'LeftCtrl' ||
+    name === 'RightAlt' ||
+    name === 'LeftAlt' ||
+    name === 'RightShift' ||
+    name === 'LeftShift'
+  );
+}
+
+function parseActiveLangs(setting: string | undefined, packLangs: string[]): string[] {
+  const clean = (setting ?? '').trim().toLowerCase();
+  if (!clean || clean === 'auto') {
+    return packLangs;
+  }
+  const tokens = clean
+    .split(/[,\s+]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const matched = packLangs.filter((lang) => tokens.includes(lang));
+  return matched.length > 0 ? matched : packLangs;
+}
+
 function formatMb(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0.0 MB';
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -74,6 +129,8 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recordingHotkey, setRecordingHotkey] = useState(false);
+  const pendingStandaloneModRef = useRef<{ code: string; name: string } | null>(null);
+  const heldModCountRef = useRef<number>(0);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -140,43 +197,75 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
   );
 
   useEffect(() => {
-    if (!recordingHotkey) return;
+    if (!recordingHotkey) {
+      pendingStandaloneModRef.current = null;
+      heldModCountRef.current = 0;
+      return;
+    }
+
+    const heldCodes = new Set<string>();
+
     const handleKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
 
       if (e.key === 'Escape') {
+        pendingStandaloneModRef.current = null;
         setRecordingHotkey(false);
         return;
       }
 
+      if (e.repeat) return;
+
       const main = mapCodeToHotkeyKey(e);
       if (!main) return;
 
-      const isStandaloneMod =
-        main === 'RightCtrl' ||
-        main === 'LeftCtrl' ||
-        main === 'RightAlt' ||
-        main === 'LeftAlt' ||
-        main === 'RightShift' ||
-        main === 'LeftShift';
-
-      let spec = main;
-      if (!isStandaloneMod) {
-        const parts: string[] = [];
-        if (e.ctrlKey) parts.push('Ctrl');
-        if (e.altKey) parts.push('Alt');
-        if (e.shiftKey) parts.push('Shift');
-        parts.push(main);
-        spec = parts.join('+');
+      if (isStandaloneModName(main)) {
+        heldCodes.add(e.code);
+        heldModCountRef.current = heldCodes.size;
+        if (heldCodes.size === 1) {
+          pendingStandaloneModRef.current = { code: e.code, name: main };
+        } else {
+          // Multiple modifiers held (e.g. Alt+Shift layout switch): do not bind a standalone mod.
+          pendingStandaloneModRef.current = null;
+        }
+        return;
       }
+
+      pendingStandaloneModRef.current = null;
+      const parts: string[] = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      parts.push(main);
+      const spec = parts.join('+');
 
       setRecordingHotkey(false);
       void applyPatch({ hotkey: spec });
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const pending = pendingStandaloneModRef.current;
+      if (pending && pending.code === e.code) {
+        e.preventDefault();
+        e.stopPropagation();
+        pendingStandaloneModRef.current = null;
+        heldCodes.clear();
+        heldModCountRef.current = 0;
+        setRecordingHotkey(false);
+        void applyPatch({ hotkey: pending.name });
+        return;
+      }
+      heldCodes.delete(e.code);
+      heldModCountRef.current = heldCodes.size;
+    };
+
     window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('keyup', handleKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
+    };
   }, [recordingHotkey, applyPatch]);
 
   const handleDownload = async () => {
@@ -225,6 +314,25 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
   const isDownloading = model?.status === 'downloading';
   const isLoadingModel = model?.status === 'loading';
   const isReady = model?.status === 'ready';
+  const currentPack = status?.model_pack ?? 'en-ru-uk';
+  const packLangs = currentPack
+    .split('-')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const activeLangs = parseActiveLangs(status?.language, packLangs);
+  const allLangsSelected = packLangs.length > 0 && activeLangs.length === packLangs.length;
+
+  const handleToggleLang = (lang: string) => {
+    const isActive = activeLangs.includes(lang);
+    let next: string[];
+    if (isActive) {
+      if (activeLangs.length <= 1) return; // Always keep at least one language active.
+      next = activeLangs.filter((l) => l !== lang);
+    } else {
+      next = packLangs.filter((l) => activeLangs.includes(l) || l === lang);
+    }
+    void applyPatch({ language: next.join(',') });
+  };
 
   return (
     <div className="flex flex-col gap-5 animate-fade-in">
@@ -413,24 +521,50 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
         title={vt.optionsTitle}
       >
         <SettingRow label={vt.languageLabel} description={vt.languageDesc}>
-          <select
-            value={status?.language ?? 'auto'}
-            disabled={busy}
-            onChange={(e) => void applyPatch({ language: e.target.value })}
-            className="v-input text-xs min-w-44"
-          >
-            <option value="auto">{vt.languageAuto}</option>
-            <option value="ru">Русский (ru)</option>
-            <option value="en">English (en)</option>
-            <option value="uk">Українська (uk)</option>
-          </select>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {packLangs.map((lang) => {
+              const active = activeLangs.includes(lang);
+              const isOnlyActive = active && activeLangs.length === 1;
+              return (
+                <button
+                  key={lang}
+                  type="button"
+                  disabled={busy || isOnlyActive}
+                  onClick={() => handleToggleLang(lang)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer disabled:cursor-default ${
+                    active
+                      ? 'bg-accent text-accent-fg border-accent'
+                      : 'bg-veron-control text-veron-muted border-veron-borderSubtle hover:text-veron-text hover:border-veron-borderStrong'
+                  }`}
+                >
+                  {LANG_LABELS[lang] ?? lang.toUpperCase()}
+                </button>
+              );
+            })}
+            {packLangs.length > 1 && !allLangsSelected && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void applyPatch({ language: 'auto' })}
+                className="px-2 py-1 rounded-lg text-[11px] font-medium border border-veron-borderSubtle bg-veron-elevated text-veron-muted hover:text-veron-text transition-colors cursor-pointer"
+              >
+                {vt.languageAll}
+              </button>
+            )}
+          </div>
         </SettingRow>
 
         <SettingRow label={vt.modelPackLabel} description={vt.modelPackDesc}>
           <select
-            value={status?.model_pack ?? 'en-ru-uk'}
+            value={currentPack}
             disabled={busy || isDownloading || isLoadingModel}
-            onChange={(e) => void applyPatch({ model_pack: e.target.value })}
+            onChange={(e) => {
+              const nextPack = e.target.value;
+              void applyPatch({
+                model_pack: nextPack,
+                language: nextPack === 'en-ru-uk' ? 'ru,en' : 'auto',
+              });
+            }}
             className="v-input text-xs min-w-48"
           >
             {MODEL_PACKS.map((p) => (

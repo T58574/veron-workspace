@@ -1,25 +1,7 @@
-//! Real-time streaming diff text injection via Win32 `SendInput`.
+//! Finalized transcript text injection via Win32 `SendInput`.
 //! Works seamlessly in Veron terminals and any background Windows application.
 
 pub const VERON_VOICE_EXTRA_INFO: usize = 0x564E_5643; // "VNVC"
-
-/// Computes minimal `(backspace_count, text_to_append)` to transform `prev` into `next`
-/// using the longest common Unicode character prefix.
-pub fn compute_streaming_diff(prev: &str, next: &str) -> (usize, String) {
-    if prev == next {
-        return (0, String::new());
-    }
-    let prev_chars: Vec<char> = prev.chars().collect();
-    let next_chars: Vec<char> = next.chars().collect();
-    let max_lcp = prev_chars.len().min(next_chars.len());
-    let mut lcp = 0usize;
-    while lcp < max_lcp && prev_chars[lcp] == next_chars[lcp] {
-        lcp += 1;
-    }
-    let backspaces = prev_chars.len() - lcp;
-    let append: String = next_chars[lcp..].iter().collect();
-    (backspaces, append)
-}
 
 /// Joins TinyASR words into printable text respecting each word's `join` flag.
 pub fn format_tinyasr_words(words: &[tinyasr::Word], need_leading_space: bool) -> String {
@@ -44,9 +26,9 @@ pub fn format_tinyasr_words(words: &[tinyasr::Word], need_leading_space: bool) -
     out
 }
 
-/// Releases logical modifier keys before streaming text injection so combo
-/// push-to-talk hotkeys (e.g. `Ctrl+Space`, `Alt+V`) never turn injected
-/// `VK_BACK` or Unicode events into `Ctrl+Backspace` / shortcuts.
+/// Releases logical modifier keys before text injection so combo push-to-talk
+/// hotkeys (e.g. `Ctrl+Space`, `Alt+V`) never turn injected Unicode events into
+/// unintended shortcuts.
 #[cfg(windows)]
 pub fn release_combo_modifiers(ctrl: bool, alt: bool, shift: bool, win: bool) {
     use std::mem::size_of;
@@ -110,15 +92,111 @@ pub fn release_combo_modifiers(ctrl: bool, alt: bool, shift: bool, win: bool) {
 #[cfg(not(windows))]
 pub fn release_combo_modifiers(_ctrl: bool, _alt: bool, _shift: bool, _win: bool) {}
 
+/// Replays a clean tap (key-down + key-up) for a quick press on a non-modifier
+/// push-to-talk key (such as `Backquote` or `CapsLock`) so normal typing and
+/// toggles keep working.
 #[cfg(windows)]
-pub fn inject_diff(backspaces: usize, append: &str) -> Result<(), String> {
+pub fn replay_key_tap(vk: u16) {
     use std::mem::size_of;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-        KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, VK_BACK, VK_RETURN,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC,
     };
 
-    if backspaces == 0 && append.is_empty() {
+    let is_extended = matches!(
+        vk,
+        0x21..=0x28 | 0x2C..=0x2E | 0x5B | 0x5C | 0x6F | 0x90 | 0xA3 | 0xA5
+    );
+    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16 };
+    let make = |up: bool| -> INPUT {
+        let mut flags = 0u32;
+        if scan != 0 {
+            flags |= KEYEVENTF_SCANCODE;
+        }
+        if is_extended {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: if scan == 0 { vk } else { 0 },
+                    wScan: scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: VERON_VOICE_EXTRA_INFO,
+                },
+            },
+        }
+    };
+
+    let inputs = [make(false), make(true)];
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn replay_key_tap(_vk: u16) {}
+
+/// Sends a harmless unassigned virtual-key tap (`VK_NONAME`) so releasing a
+/// standalone Alt push-to-talk key does not focus the active window's menu bar.
+#[cfg(windows)]
+pub fn send_menu_mask_key() {
+    use std::mem::size_of;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    };
+
+    const VK_NONAME: u16 = 0xFC;
+    let make = |up: bool| -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_NONAME,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                    time: 0,
+                    dwExtraInfo: VERON_VOICE_EXTRA_INFO,
+                },
+            },
+        }
+    };
+
+    let inputs = [make(false), make(true)];
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn send_menu_mask_key() {}
+
+/// Injects finalized UTF-16 text into the focused control via Win32 `SendInput`
+/// in small paced chunks so terminals (WebView2 / xterm.js / ConPTY) never drop
+/// characters on long transcripts.
+#[cfg(windows)]
+pub fn inject_text(text: &str) -> Result<(), String> {
+    use std::mem::size_of;
+    use std::time::Duration;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, VK_RETURN,
+    };
+
+    if text.is_empty() {
         return Ok(());
     }
 
@@ -161,13 +239,8 @@ pub fn inject_diff(backspaces: usize, append: &str) -> Result<(), String> {
         }
     };
 
-    let mut inputs = Vec::with_capacity((backspaces + append.len()) * 2);
-    for _ in 0..backspaces {
-        inputs.push(make_scan(VK_BACK, false));
-        inputs.push(make_scan(VK_BACK, true));
-    }
-
-    for ch in append.chars() {
+    let mut inputs = Vec::with_capacity(text.len() * 2);
+    for ch in text.chars() {
         if ch == '\n' {
             inputs.push(make_scan(VK_RETURN, false));
             inputs.push(make_scan(VK_RETURN, true));
@@ -182,7 +255,9 @@ pub fn inject_diff(backspaces: usize, append: &str) -> Result<(), String> {
         }
     }
 
-    for batch in inputs.chunks(64) {
+    let chunks: Vec<&[INPUT]> = inputs.chunks(64).collect();
+    let total_chunks = chunks.len();
+    for (idx, batch) in chunks.into_iter().enumerate() {
         let sent = unsafe {
             SendInput(
                 batch.len() as u32,
@@ -197,12 +272,15 @@ pub fn inject_diff(backspaces: usize, append: &str) -> Result<(), String> {
                 batch.len()
             ));
         }
+        if idx + 1 < total_chunks {
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-pub fn inject_diff(_backspaces: usize, _append: &str) -> Result<(), String> {
+pub fn inject_text(_text: &str) -> Result<(), String> {
     Ok(())
 }
 
@@ -210,17 +288,25 @@ pub fn inject_diff(_backspaces: usize, _append: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn word(text: &str, join: bool) -> tinyasr::Word {
+        tinyasr::Word {
+            text: text.to_string(),
+            start: 0.0,
+            end: 0.0,
+            join,
+        }
+    }
+
     #[test]
-    fn streaming_diff_handles_append_revision_and_cyrillic() {
-        assert_eq!(compute_streaming_diff("привет", "привет"), (0, "".into()));
-        assert_eq!(
-            compute_streaming_diff("привет", "привет мир"),
-            (0, " мир".into())
-        );
-        assert_eq!(
-            compute_streaming_diff("привет мир", "привет всем"),
-            (3, "всем".into())
-        );
-        assert_eq!(compute_streaming_diff("abc", "xyz"), (3, "xyz".into()));
+    fn formats_tinyasr_words_with_spacing_join_and_cyrillic() {
+        let words = [word("Привет,", false), word("мир", false), word("!", true)];
+        assert_eq!(format_tinyasr_words(&words, false), "Привет, мир!");
+        assert_eq!(format_tinyasr_words(&words, true), " Привет, мир!");
+
+        let joined = [word("те", false), word("ст", true)];
+        assert_eq!(format_tinyasr_words(&joined, false), "тест");
+
+        let empty = [word("  ", false), word("ok", false)];
+        assert_eq!(format_tinyasr_words(&empty, false), "ok");
     }
 }
