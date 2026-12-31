@@ -197,7 +197,10 @@ fn read_or_quarantine<T: DeserializeOwned + Serialize>(
     match read_json_encrypted(path, vault) {
         Ok(value) => Ok(value),
         Err(err @ StorageError::Corrupt { .. }) => {
-            if vault.is_ephemeral() {
+            let is_encrypted = std::fs::read(path)
+                .map(|b| StateVault::is_encrypted(&b))
+                .unwrap_or(false);
+            if vault.is_ephemeral() && is_encrypted {
                 tracing::warn!(
                     "{} could not be decrypted with ephemeral fallback vault (leaving file untouched): {}",
                     path.display(),

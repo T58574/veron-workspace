@@ -786,7 +786,12 @@ async fn test_api_rejects_legacy_browser_cookie_and_disables_proxy_route() {
 async fn test_reverse_tunnel_toggle_defaults_off_and_flips() {
     use super::handlers::system::{get_reverse_tunnel_handler, toggle_reverse_tunnel_handler};
 
-    let state = auth_test_state();
+    let temp_dir = std::env::temp_dir().join(format!(
+        "veron_test_rev_tunnel_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let manager = Arc::new(SessionManager::with_captures_dir(temp_dir.join("captures")));
+    let state = AppState::for_test_with_token(manager, TEST_TOKEN);
     let initial = get_reverse_tunnel_handler(State(state.clone())).await.0;
     assert!(!initial.enabled);
     assert_eq!(initial.active_count, 0);
@@ -799,6 +804,8 @@ async fn test_reverse_tunnel_toggle_defaults_off_and_flips() {
     let after_off = toggle_reverse_tunnel_handler(State(state.clone())).await.0;
     assert!(!after_off.enabled);
     assert!(!state.manager.get_settings().reverse_tunnel_enabled);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
 #[tokio::test]

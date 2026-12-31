@@ -1246,6 +1246,7 @@ fn resolve_telemetry_target(
     ("local".to_string(), None)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn load_cached_telemetry(
     state: &AppState,
     requested_server_id: Option<&str>,

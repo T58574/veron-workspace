@@ -9,8 +9,6 @@ pub const CHUNK_SAMPLES: usize = 1_600; // 100 ms @ 16 kHz
 
 pub struct CaptureHandle {
     _stream: cpal::Stream,
-    pub device_name: String,
-    pub sample_rate: u32,
 }
 
 // `cpal::Stream` is kept alive inside the PTT session thread that created it.
@@ -95,14 +93,6 @@ impl MonoResampler {
         }
         self.push_mono(&mono, out_chunks);
     }
-
-    pub fn flush(&mut self) -> Option<Vec<f32>> {
-        if self.chunk_buf.is_empty() {
-            None
-        } else {
-            Some(std::mem::take(&mut self.chunk_buf))
-        }
-    }
 }
 
 pub fn start_capture(
@@ -120,7 +110,6 @@ pub fn start_capture(
             .ok_or_else(|| "No default microphone device found".to_string())?
     };
 
-    let dev_name = device.name().unwrap_or_else(|_| "Default Microphone".to_string());
     let supported = device
         .default_input_config()
         .map_err(|e| format!("Failed to read microphone config: {e}"))?;
@@ -195,11 +184,7 @@ pub fn start_capture(
         .play()
         .map_err(|e| format!("Failed to start microphone stream: {e}"))?;
 
-    Ok(CaptureHandle {
-        _stream: stream,
-        device_name: dev_name,
-        sample_rate,
-    })
+    Ok(CaptureHandle { _stream: stream })
 }
 
 #[cfg(test)]

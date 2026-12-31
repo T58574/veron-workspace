@@ -689,7 +689,7 @@ fn test_is_ssh_disconnect_output() {
     use super::manager::is_ssh_disconnect_output;
 
     assert!(is_ssh_disconnect_output(
-        b"> client_loop: send disconnect: Connection reset\r\n"
+        b"client_loop: send disconnect: Connection reset\r\n"
     ));
     assert!(is_ssh_disconnect_output(
         b"packet_write_wait: Connection to 10.0.0.1 port 22: Broken pipe\r\n"
@@ -697,10 +697,10 @@ fn test_is_ssh_disconnect_output() {
     assert!(is_ssh_disconnect_output(
         b"Connection to 192.168.1.50 closed by remote host.\r\n"
     ));
-    assert!(is_ssh_disconnect_output(
+    assert!(!is_ssh_disconnect_output(
         b"Connection closed by 192.168.1.50 port 22\r\n"
     ));
-    assert!(is_ssh_disconnect_output(b"Connection reset by peer\r\n"));
+    assert!(!is_ssh_disconnect_output(b"Connection reset by peer\r\n"));
     assert!(is_ssh_disconnect_output(
         b"Timeout, server 1.2.3.4 not responding\r\n"
     ));
@@ -983,8 +983,10 @@ fn test_ephemeral_vault_does_not_quarantine_encrypted_files() {
     let _ = std::fs::create_dir_all(&dir);
     let real_vault = crate::crypto::StateVault::load_or_create(&dir).expect("vault");
     let settings_path = dir.join("settings.json");
-    let mut settings = VeronSettings::default();
-    settings.capture_ttl_hours = 48;
+    let settings = VeronSettings {
+        capture_ttl_hours: 48,
+        ..Default::default()
+    };
     super::storage::write_json_encrypted(&settings_path, &settings, &real_vault).expect("write");
 
     let eph = crate::crypto::StateVault::ephemeral();

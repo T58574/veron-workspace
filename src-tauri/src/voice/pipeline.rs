@@ -374,10 +374,8 @@ impl VoiceManager {
             }
         };
 
-        let mut stopped = false;
-        while !stopped && started.elapsed() < Duration::from_secs(MAX_DICTATION_SECS) {
+        while started.elapsed() < Duration::from_secs(MAX_DICTATION_SECS) {
             if let Ok(PttEvent::Released) = ptt_rx.try_recv() {
-                stopped = true;
                 break;
             }
             if pending_partial.is_some()
