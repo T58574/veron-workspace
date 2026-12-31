@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Download,
   Keyboard,
   Loader2,
   Mic,
+  Package,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
@@ -28,48 +31,171 @@ export interface VoiceSectionProps {
 
 const HOTKEY_PRESETS = ['RightCtrl', 'F8', 'Ctrl+Space', 'Alt+V', 'Ctrl+Shift+Space'];
 
-const MODEL_PACKS: { id: string; label: string }[] = [
-  { id: 'en-ru-uk', label: 'EN / RU / UK (~32 MB)' },
-  { id: 'en-es-it-pt', label: 'EN / ES / IT / PT (~31 MB)' },
-  { id: 'fr-de', label: 'FR / DE' },
-  { id: 'pl-cs-sk', label: 'PL / CS / SK' },
-  { id: 'bg-sr-hr-bs-sl-mk', label: 'BG / SR / HR / BS / SL / MK' },
-  { id: 'nl-sv-no-da-is-af', label: 'NL / SV / NO / DA / IS / AF' },
-  { id: 'tr-az', label: 'TR / AZ' },
-  { id: 'ja', label: 'Japanese (JA)' },
-  { id: 'ko', label: 'Korean (KO)' },
-  { id: 'zh', label: 'Chinese (ZH)' },
+interface ModelPackMeta {
+  id: string;
+  label: string;
+  detail: string;
+  sizeHint?: string;
+}
+
+const MODEL_PACKS: ModelPackMeta[] = [
+  { id: 'en-ru-uk', label: 'EN · RU · UK', detail: 'English, Русский, Українська', sizeHint: '~36 MB' },
+  { id: 'en-es-it-pt', label: 'EN · ES · IT · PT', detail: 'English, Español, Italiano, Português', sizeHint: '~35 MB' },
+  { id: 'fr-de', label: 'FR · DE', detail: 'Français, Deutsch', sizeHint: '~34 MB' },
+  { id: 'pl-cs-sk', label: 'PL · CS · SK', detail: 'Polski, Čeština, Slovenčina' },
+  { id: 'bg-sr-hr-bs-sl-mk', label: 'South Slavic', detail: 'BG, SR, HR, BS, SL, MK' },
+  { id: 'nl-sv-no-da-is-af', label: 'Nordic & Dutch', detail: 'NL, SV, NO, DA, IS, AF' },
+  { id: 'tr-az', label: 'TR · AZ', detail: 'Türkçe, Azərbaycan' },
+  { id: 'ja', label: 'JA', detail: '日本語 (Japanese)' },
+  { id: 'ko', label: 'KO', detail: '한국어 (Korean)' },
+  { id: 'zh', label: 'ZH', detail: '中文 (Chinese)' },
 ];
 
-const LANG_LABELS: Record<string, string> = {
-  en: 'EN',
-  ru: 'RU',
-  uk: 'UK',
-  es: 'ES',
-  it: 'IT',
-  pt: 'PT',
-  fr: 'FR',
-  de: 'DE',
-  pl: 'PL',
-  cs: 'CS',
-  sk: 'SK',
-  bg: 'BG',
-  sr: 'SR',
-  hr: 'HR',
-  bs: 'BS',
-  sl: 'SL',
-  mk: 'MK',
-  nl: 'NL',
-  sv: 'SV',
-  no: 'NO',
-  da: 'DA',
-  is: 'IS',
-  af: 'AF',
-  tr: 'TR',
-  az: 'AZ',
-  ja: 'JA',
-  ko: 'KO',
-  zh: 'ZH',
+const LANG_META: Record<string, { code: string; native: string }> = {
+  en: { code: 'EN', native: 'English' },
+  ru: { code: 'RU', native: 'Русский' },
+  uk: { code: 'UK', native: 'Українська' },
+  es: { code: 'ES', native: 'Español' },
+  it: { code: 'IT', native: 'Italiano' },
+  pt: { code: 'PT', native: 'Português' },
+  fr: { code: 'FR', native: 'Français' },
+  de: { code: 'DE', native: 'Deutsch' },
+  pl: { code: 'PL', native: 'Polski' },
+  cs: { code: 'CS', native: 'Čeština' },
+  sk: { code: 'SK', native: 'Slovenčina' },
+  bg: { code: 'BG', native: 'Български' },
+  sr: { code: 'SR', native: 'Српски' },
+  hr: { code: 'HR', native: 'Hrvatski' },
+  bs: { code: 'BS', native: 'Bosanski' },
+  sl: { code: 'SL', native: 'Slovenščina' },
+  mk: { code: 'MK', native: 'Македонски' },
+  nl: { code: 'NL', native: 'Nederlands' },
+  sv: { code: 'SV', native: 'Svenska' },
+  no: { code: 'NO', native: 'Norsk' },
+  da: { code: 'DA', native: 'Dansk' },
+  is: { code: 'IS', native: 'Íslenska' },
+  af: { code: 'AF', native: 'Afrikaans' },
+  tr: { code: 'TR', native: 'Türkçe' },
+  az: { code: 'AZ', native: 'Azərbaycan' },
+  ja: { code: 'JA', native: '日本語' },
+  ko: { code: 'KO', native: '한국어' },
+  zh: { code: 'ZH', native: '中文' },
+};
+
+interface DropdownOption {
+  value: string;
+  label: string;
+  sublabel?: string;
+  meta?: string;
+}
+
+interface VoiceDropdownProps {
+  value: string;
+  options: DropdownOption[];
+  disabled?: boolean;
+  onChange: (value: string) => void;
+  minWidthClass?: string;
+}
+
+const VoiceDropdown: React.FC<VoiceDropdownProps> = ({
+  value,
+  options,
+  disabled = false,
+  onChange,
+  minWidthClass = 'min-w-56',
+}) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [open]);
+
+  const current = options.find((o) => o.value === value) ?? options[0];
+
+  return (
+    <div ref={rootRef} className={`relative ${minWidthClass} max-w-72`}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={`w-full h-9 px-3 rounded-xl flex items-center justify-between gap-2 text-left text-xs border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+          open
+            ? 'bg-veron-controlHover border-accent/50 text-veron-text'
+            : 'bg-veron-control hover:bg-veron-controlHover border-veron-border text-veron-text'
+        }`}
+      >
+        <span className="truncate font-medium">{current?.label ?? value}</span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-veron-muted shrink-0 transition-transform duration-150 ${
+            open ? 'rotate-180 text-accent' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          className="absolute right-0 top-full mt-1.5 z-50 w-72 max-w-[85vw] max-h-64 overflow-y-auto custom-scrollbar rounded-xl bg-veron-elevated border border-veron-borderStrong shadow-pop p-1.5 animate-dropdown-in"
+        >
+          {options.map((opt) => {
+            const selected = opt.value === value;
+            return (
+              <button
+                key={opt.value || '__default__'}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onClick={() => {
+                  setOpen(false);
+                  if (opt.value !== value) {
+                    onChange(opt.value);
+                  }
+                }}
+                className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                  selected
+                    ? 'bg-accent/15 text-veron-text'
+                    : 'text-veron-muted hover:bg-veron-control hover:text-veron-text'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium truncate flex items-center gap-1.5">
+                    <span className="truncate">{opt.label}</span>
+                    {opt.meta && (
+                      <span className="text-[10px] font-mono text-veron-faint shrink-0">
+                        {opt.meta}
+                      </span>
+                    )}
+                  </div>
+                  {opt.sublabel && (
+                    <div className="text-[10px] text-veron-faint truncate mt-0.5">
+                      {opt.sublabel}
+                    </div>
+                  )}
+                </div>
+                {selected && <Check className="w-3.5 h-3.5 text-accent shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 };
 
 function isStandaloneModName(name: string): boolean {
@@ -226,7 +352,6 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
         if (heldCodes.size === 1) {
           pendingStandaloneModRef.current = { code: e.code, name: main };
         } else {
-          // Multiple modifiers held (e.g. Alt+Shift layout switch): do not bind a standalone mod.
           pendingStandaloneModRef.current = null;
         }
         return;
@@ -320,7 +445,7 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
   const activeLangs = parseActiveLangs(status?.language, packLangs);
-  const allLangsSelected = packLangs.length > 0 && activeLangs.length === packLangs.length;
+  const showNativeLangNames = packLangs.length <= 4;
 
   const handleToggleLang = (lang: string) => {
     const isActive = activeLangs.includes(lang);
@@ -331,8 +456,24 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
     } else {
       next = packLangs.filter((l) => activeLangs.includes(l) || l === lang);
     }
+    // Prefer Russian first when both RU and EN are active for faster initial streaming.
+    if (next.includes('ru') && next.includes('en')) {
+      next = ['ru', 'en', ...next.filter((l) => l !== 'ru' && l !== 'en')];
+    }
     void applyPatch({ language: next.join(',') });
   };
+
+  const packOptions: DropdownOption[] = MODEL_PACKS.map((p) => ({
+    value: p.id,
+    label: p.label,
+    sublabel: p.detail,
+    meta: p.sizeHint,
+  }));
+
+  const deviceOptions: DropdownOption[] = [
+    { value: '', label: vt.deviceDefault },
+    ...(status?.devices ?? []).map((dev) => ({ value: dev, label: dev })),
+  ];
 
   return (
     <div className="flex flex-col gap-5 animate-fade-in">
@@ -356,7 +497,7 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
         </div>
       )}
 
-      {/* Master Enable & Automatic TinyASR Model Download */}
+      {/* Master Enable & Automatic TinyASR Model Management */}
       <SettingCard
         icon={<Mic className="w-4 h-4" />}
         title={vt.cardTitle}
@@ -378,6 +519,20 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
             checked={status?.enabled ?? false}
             onChange={(val) => void applyPatch({ enabled: val })}
             color="accent"
+          />
+        </SettingRow>
+
+        <SettingRow label={vt.modelPackLabel} description={vt.modelPackDesc}>
+          <VoiceDropdown
+            value={currentPack}
+            options={packOptions}
+            disabled={busy || isDownloading || isLoadingModel}
+            onChange={(nextPack) => {
+              void applyPatch({
+                model_pack: nextPack,
+                language: nextPack === 'en-ru-uk' ? 'ru,en' : 'auto',
+              });
+            }}
           />
         </SettingRow>
 
@@ -426,10 +581,13 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
 
         {/* Model info & actions */}
         {!isDownloading && !isLoadingModel && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-veron-muted">
-            <span className="font-mono">
-              TinyASR ({status?.model_pack ?? 'en-ru-uk'})
-              {model && model.size_bytes > 0 ? ` · ${formatMb(model.size_bytes)}` : ''}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-veron-borderSubtle text-[11px] text-veron-muted">
+            <span className="inline-flex items-center gap-1.5 font-mono">
+              <Package className="w-3.5 h-3.5 text-veron-faint" />
+              <span>
+                TinyASR + TinyLID ({currentPack})
+                {model && model.size_bytes > 0 ? ` · ${formatMb(model.size_bytes)}` : ''}
+              </span>
             </span>
             <div className="flex items-center gap-2">
               {!isReady && (
@@ -500,7 +658,7 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
                   }}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-accent text-accent-fg border-accent'
+                      ? 'bg-accent/15 text-accent border-accent/45 font-semibold'
                       : 'bg-veron-control text-veron-muted border-veron-borderSubtle hover:text-veron-text'
                   }`}
                 >
@@ -515,7 +673,7 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
         )}
       </SettingCard>
 
-      {/* Audio & Language Settings */}
+      {/* Recognition & Microphone Settings */}
       <SettingCard
         icon={<Mic className="w-4 h-4" />}
         title={vt.optionsTitle}
@@ -525,70 +683,47 @@ export const VoiceSection: React.FC<VoiceSectionProps> = ({ onToast }) => {
             {packLangs.map((lang) => {
               const active = activeLangs.includes(lang);
               const isOnlyActive = active && activeLangs.length === 1;
+              const meta = LANG_META[lang] ?? { code: lang.toUpperCase(), native: lang.toUpperCase() };
               return (
                 <button
                   key={lang}
                   type="button"
                   disabled={busy || isOnlyActive}
+                  aria-pressed={active}
+                  title={meta.native}
                   onClick={() => handleToggleLang(lang)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer disabled:cursor-default ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs border transition-all cursor-pointer disabled:cursor-default press-scale ${
                     active
-                      ? 'bg-accent text-accent-fg border-accent'
-                      : 'bg-veron-control text-veron-muted border-veron-borderSubtle hover:text-veron-text hover:border-veron-borderStrong'
+                      ? 'bg-accent/15 text-veron-text border-accent/45 shadow-sm'
+                      : 'bg-veron-control/60 text-veron-faint border-veron-borderSubtle hover:text-veron-muted hover:border-veron-border'
                   }`}
                 >
-                  {LANG_LABELS[lang] ?? lang.toUpperCase()}
+                  <span
+                    className={`w-3.5 h-3.5 rounded-full flex items-center justify-center transition-colors ${
+                      active ? 'bg-accent text-accent-fg' : 'border border-veron-borderStrong'
+                    }`}
+                  >
+                    {active && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold">{meta.code}</span>
+                  {showNativeLangNames && (
+                    <span className={`text-[11px] ${active ? 'text-veron-muted' : 'text-veron-faint'}`}>
+                      {meta.native}
+                    </span>
+                  )}
                 </button>
               );
             })}
-            {packLangs.length > 1 && !allLangsSelected && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void applyPatch({ language: 'auto' })}
-                className="px-2 py-1 rounded-lg text-[11px] font-medium border border-veron-borderSubtle bg-veron-elevated text-veron-muted hover:text-veron-text transition-colors cursor-pointer"
-              >
-                {vt.languageAll}
-              </button>
-            )}
           </div>
         </SettingRow>
 
-        <SettingRow label={vt.modelPackLabel} description={vt.modelPackDesc}>
-          <select
-            value={currentPack}
-            disabled={busy || isDownloading || isLoadingModel}
-            onChange={(e) => {
-              const nextPack = e.target.value;
-              void applyPatch({
-                model_pack: nextPack,
-                language: nextPack === 'en-ru-uk' ? 'ru,en' : 'auto',
-              });
-            }}
-            className="v-input text-xs min-w-48"
-          >
-            {MODEL_PACKS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </SettingRow>
-
         <SettingRow label={vt.deviceLabel} description={vt.deviceDesc}>
-          <select
+          <VoiceDropdown
             value={status?.device ?? ''}
+            options={deviceOptions}
             disabled={busy}
-            onChange={(e) => void applyPatch({ device: e.target.value })}
-            className="v-input text-xs min-w-48 max-w-64"
-          >
-            <option value="">{vt.deviceDefault}</option>
-            {(status?.devices ?? []).map((dev) => (
-              <option key={dev} value={dev}>
-                {dev}
-              </option>
-            ))}
-          </select>
+            onChange={(dev) => void applyPatch({ device: dev })}
+          />
         </SettingRow>
 
         <SettingRow label={vt.overlayLabel} description={vt.overlayDesc}>
