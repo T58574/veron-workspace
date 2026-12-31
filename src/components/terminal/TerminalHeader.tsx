@@ -31,6 +31,7 @@ interface TerminalHeaderProps {
   isMaximized: boolean;
   onMaximize: () => void;
   onClose: () => void;
+  centerSlot?: React.ReactNode;
 }
 
 export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
@@ -60,18 +61,19 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
   isMaximized,
   onMaximize,
   onClose,
+  centerSlot,
 }) => {
   const { t } = useI18n();
 
   return (
     <div
       onPointerDown={(e) => {
-        if ((e.target as HTMLElement).closest('button, input')) return;
+        if ((e.target as HTMLElement).closest('button, input, [data-no-drag]')) return;
         if (slotIndex !== undefined && onStartDrag && session) {
           onStartDrag(slotIndex, session, e);
         }
       }}
-      className={`h-9 px-3 flex items-center justify-between select-none border-b transition-colors duration-150 cursor-grab active:cursor-grabbing ${
+      className={`@container relative z-30 h-9 px-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 select-none border-b transition-colors duration-150 cursor-grab active:cursor-grabbing ${
         isActive
           ? 'bg-veron-cardHeader border-accent/30 text-veron-text'
           : 'bg-veron-cardHeader/60 border-veron-borderSubtle text-veron-muted'
@@ -192,8 +194,13 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
         )}
       </div>
 
+      {/* Center Slot (Per-pane Context & Quota Telemetry) */}
+      <div className="justify-self-center min-w-0 flex items-center">
+        {centerSlot}
+      </div>
+
       {/* Action Controls */}
-      <div className="flex items-center gap-1">
+      <div className="justify-self-end flex items-center gap-1 shrink-0">
         {/* Manual Reconnect for remote sessions */}
         {session?.server_id && (!session.is_alive || session.status === 'failed') && (
           <button

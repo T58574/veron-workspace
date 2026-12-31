@@ -117,29 +117,28 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
     }, 140);
   };
 
-  const rightLabel = context?.model || (activeGroup ? shortGroupLabel(activeGroup.name) : null);
-
   return (
     <div
+      data-no-drag
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className={`relative h-6 px-3 flex items-center justify-between gap-2.5 select-none border-t font-mono text-[10px] tabular-nums transition-colors duration-150 shrink-0 ${
+      className={`relative h-6 px-2.5 rounded-lg flex items-center gap-2 select-none cursor-default border font-mono text-[10px] tabular-nums transition-colors duration-150 shrink-0 ${
         isActive
-          ? 'bg-veron-cardHeader/70 border-veron-borderSubtle text-veron-muted'
-          : 'bg-veron-cardHeader/35 border-veron-borderSubtle/70 text-veron-faint'
+          ? 'bg-veron-bg/60 border-veron-borderSubtle text-veron-muted hover:border-veron-border'
+          : 'bg-veron-bg/35 border-veron-borderSubtle/60 text-veron-faint hover:border-veron-borderSubtle'
       }`}
     >
       {/* Inline 3-bar strip: CTX | 5h | 7d */}
-      <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
+      <div className="flex items-center gap-2 min-w-0">
         {context && ctxPct !== null && (
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="uppercase tracking-wider text-[9px] text-veron-faint">
               {t.terminal.quotaContextShort}
             </span>
-            <div className="w-12 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
+            <div className="hidden @md:block w-10 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(ctxTone)}`}
                 style={{ width: `${Math.max(2, ctxPct)}%` }}
@@ -159,7 +158,7 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {context && <span className="text-veron-borderStrong">|</span>}
             <span className="text-[9px] text-veron-faint">{t.terminal.quota5hShort}</span>
-            <div className="w-10 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
+            <div className="hidden @md:block w-8 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(quota5hTone)}`}
                 style={{ width: `${Math.max(2, pct5h)}%` }}
@@ -173,7 +172,7 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {(context || pct5h !== null) && <span className="text-veron-borderStrong">|</span>}
             <span className="text-[9px] text-veron-faint">{t.terminal.quota7dShort}</span>
-            <div className="w-10 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
+            <div className="hidden @lg:block w-8 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(quota7dTone)}`}
                 style={{ width: `${Math.max(2, pct7d)}%` }}
@@ -184,17 +183,11 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
         )}
       </div>
 
-      {rightLabel && (
-        <span className="hidden md:inline truncate text-[9px] text-veron-faint max-w-[140px] shrink-0">
-          {rightLabel}
-        </span>
-      )}
-
-      {/* Hover Popover opening upward inside the pane */}
+      {/* Hover Popover opening downward into the terminal pane */}
       {isHovered && (
         <div
           role="tooltip"
-          className="absolute bottom-full left-2 mb-1.5 z-40 w-72 max-w-[calc(100%-1rem)] rounded-xl bg-veron-elevated border border-veron-border shadow-pop p-3 text-[11px] font-sans text-veron-text animate-fade-in"
+          className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-50 w-72 max-w-[calc(100cqw-1rem)] rounded-xl bg-veron-elevated border border-veron-border shadow-pop p-3 text-[11px] font-sans text-veron-text animate-fade-in"
         >
           <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-veron-borderSubtle">
             <div className="min-w-0">

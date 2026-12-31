@@ -323,6 +323,19 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         isMaximized={isMaximized}
         onMaximize={onMaximize}
         onClose={onClose}
+        centerSlot={
+          <TerminalQuotaBar
+            serverId={session.server_id ?? null}
+            cwd={effectiveCwd || null}
+            title={session.name}
+            conversationId={pinnedConversationId}
+            onSelectConversation={(convId) =>
+              setPinnedForSession(convId && sessionId ? { sessionId, convId } : null)
+            }
+            enabled={Boolean(session.server_id && session.is_alive)}
+            isActive={isActive}
+          />
+        }
       />
 
       {/* Terminal Viewport */}
@@ -397,19 +410,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </button>
         )}
       </div>
-
-      {/* Slim per-pane Context & Quota Telemetry Strip (SSH sessions only) */}
-      <TerminalQuotaBar
-        serverId={session.server_id ?? null}
-        cwd={effectiveCwd || null}
-        title={session.name}
-        conversationId={pinnedConversationId}
-        onSelectConversation={(convId) =>
-          setPinnedForSession(convId && sessionId ? { sessionId, convId } : null)
-        }
-        enabled={Boolean(session.server_id && session.is_alive)}
-        isActive={isActive}
-      />
     </div>
   );
 };
