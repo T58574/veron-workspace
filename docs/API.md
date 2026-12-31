@@ -145,6 +145,19 @@ Non-loopback clients receive `403 Forbidden` unless LAN sharing is enabled (`--l
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/agy/theme/sync` | Writes the active Veron palette to `~/.gemini/antigravity-cli/themes/veron.json` locally and per SSH user (`0600` settings update when `set_active_scheme: true`). |
+| `GET` | `/api/agy/telemetry` | Cached AGY context + 5h/7d quota telemetry (`server_id`, `cwd`, `conversation_id`, `title`, `include_quota`, `force`). Queries `conversation_summaries.db` read-only on remote hosts to return exact top-level workspace matches and up to 5 recent `conversations` summaries. |
+| `GET` | `/api/agy/usage` | Cached 5h/weekly AGY quota groups (`server_id`, `force`). |
+
+## Local Voice Dictation (TinyASR)
+
+All endpoints require the standard bearer token and `lan_guard`. Voice transcription runs locally on-device using `TelegramMessenger/TinyASR` INT4 models downloaded automatically from HuggingFace to `<data_dir>/models/tinyasr/`.
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/voice/status` | Returns voice enablement, global push-to-talk hotkey status, language/pack/device settings, cached microphone list, model download progress, listening state, and last transcript. |
+| `POST` | `/api/voice/settings` | Updates `enabled`, `hotkey`, `language`, `model_pack`, `device`, or `overlay_enabled`; immediately updates the Win32 `WH_KEYBOARD_LL` hotkey and auto-downloads/loads the model pack when enabled. |
+| `POST` | `/api/voice/model/download` | Triggers or retries downloading the selected TinyASR model pack (`<pack>.tzf.gz`, `silero_vad.onnx.gz`, `tinylid.bin.gz`). |
+| `DELETE` | `/api/voice/model` | Unloads cached models from RAM and deletes `<data_dir>/models/tinyasr/`. |
 
 ## Agent PC Control & Managed Browser CDP
 

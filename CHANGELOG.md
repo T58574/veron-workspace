@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **voice:** Local real-time voice input & transcription via `TelegramMessenger/TinyASR` (`en-ru-uk` and 9 additional INT4 packs + Silero VAD + `tinylid`). Automatically downloads from HuggingFace when enabled in Settings → Voice, supports a configurable global Push-to-Talk hotkey (`RightCtrl`, `F8`, `Ctrl+Space`, etc., or interactive key recorder), streams live diff-based text via `SendInput` into Veron terminals or any background Windows application, and displays a click-through on-screen indicator pill.
+- **terminal:** Instant non-destructive local predictive echo overlay for SSH sessions (`Auto (SSH)` / `Always` / `Off` in Settings → Terminal). Renders keystrokes immediately in a lightweight overlay synced with the smooth cursor without mutating the xterm buffer, reconciles against authoritative server output, and auto-suppresses on passwords, alternate screens, and TUIs.
+- **agy:** Moved the quota indicator to the window TopBar with 3 compact inline bars (`CTX` | `5h` | `7d`), removed the inline `"7d limits"` text, and added a hover popover with token breakdown, active session switcher, and 5h/7d reset timers.
+
+### Fixed
+
+- **agy:** Fixed per-session context binding by reading top-level entries from `conversation_summaries.db` (matching exact normalized `workspace_uris` instead of scanning `brain/` mtimes and picking subagent logs) and passing live OSC 7 CWDs from each pane.
+- **core:** Fixed false-positive SSH disconnect kills, ZIP bomb header-size bypasses and symlink escapes, ephemeral `StateVault` quarantining valid encrypted files, missing updater SHA-256 enforcement and stuck `installing` state, multipart upload truncation and temp-file cancellation races, reverse-tunnel token exposure in CLI args, blocking sync handlers, exec-timeout grandchild orphans, stale WebSocket reconnect races, `DECSCUSR` CSI hijacking, and polling/timer cleanup issues.
+
 ## [3.0.1] - 2026-12-27
 
 ### Added
