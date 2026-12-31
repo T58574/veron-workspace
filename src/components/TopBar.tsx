@@ -52,7 +52,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="h-10 px-3.5 flex items-center justify-between border-b border-veron-border bg-veron-sidebar text-veron-text select-none z-20 w-full shrink-0">
+    <header className="h-10 px-3.5 flex items-center justify-between border-b border-veron-borderSubtle bg-veron-sidebar text-veron-text select-none z-20 w-full shrink-0">
       {/* Left: Brand Wordmark (or Back button in settings) */}
       <div className="flex items-center gap-3">
         {isSettingsView ? (
@@ -66,8 +66,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>{t.topbar.backToTerminals}</span>
           </button>
         ) : (
-          <div className="flex items-center pl-0.5 text-veron-text opacity-90">
-            <VeronWordmark className="h-[13px] w-auto" />
+          <div className="flex items-center pl-0.5 text-veron-text/90">
+            <VeronWordmark className="h-[12px] w-auto" />
           </div>
         )}
       </div>
@@ -76,15 +76,15 @@ export const TopBar: React.FC<TopBarProps> = ({
       <WindowDragArea />
 
       {/* Right: Essential Tools + Window Controls */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1">
         {onOpenFileTransfer && (
           <button
             type="button"
             onClick={onOpenFileTransfer}
             title={t.topbar.fileTransfer}
-            className="h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium text-veron-muted hover:text-veron-text hover:bg-veron-control transition-all press-scale"
+            className="h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium text-veron-muted hover:text-veron-text hover:bg-veron-control border border-transparent hover:border-veron-borderSubtle transition-all press-scale cursor-pointer"
           >
-            <FolderSync className="w-3.5 h-3.5" />
+            <FolderSync className="w-3.5 h-3.5 opacity-80" />
             <span>{t.topbar.fileTransfer}</span>
           </button>
         )}
@@ -94,13 +94,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={handleToggleServers}
             title={t.topbar.servers}
-            className={`h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-all press-scale ${
+            className={`h-7 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium border transition-all press-scale cursor-pointer ${
               isServerDropdownOpen
-                ? 'bg-accent/20 text-accent font-semibold border border-accent/40 shadow-sm'
-                : 'text-veron-muted hover:text-veron-text hover:bg-veron-control'
+                ? 'bg-accent/15 text-accent font-semibold border-accent/35'
+                : 'text-veron-muted hover:text-veron-text hover:bg-veron-control border-transparent hover:border-veron-borderSubtle'
             }`}
           >
-            <Server className="w-3.5 h-3.5" />
+            <Server className="w-3.5 h-3.5 opacity-80" />
             <span>{t.topbar.servers}</span>
           </button>
 

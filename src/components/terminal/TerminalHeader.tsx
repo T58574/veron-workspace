@@ -64,6 +64,9 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
   centerSlot,
 }) => {
   const { t } = useI18n();
+  const sshPrefixMatch = /^\[SSH\]\s+(.+)$/i.exec(session.name);
+  const displayTitle = sshPrefixMatch ? sshPrefixMatch[1] : session.name;
+  const isSshLabeled = Boolean(sshPrefixMatch);
 
   return (
     <div
@@ -73,10 +76,10 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
           onStartDrag(slotIndex, session, e);
         }
       }}
-      className={`@container relative z-30 h-9 px-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 select-none border-b transition-colors duration-150 cursor-grab active:cursor-grabbing ${
+      className={`@container relative z-30 h-10 px-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 select-none border-b transition-colors duration-150 cursor-grab active:cursor-grabbing ${
         isActive
-          ? 'bg-veron-cardHeader border-accent/30 text-veron-text'
-          : 'bg-veron-cardHeader/60 border-veron-borderSubtle text-veron-muted'
+          ? 'bg-veron-cardHeader/90 border-veron-borderSubtle text-veron-text'
+          : 'bg-veron-cardHeader/45 border-veron-borderSubtle/70 text-veron-muted'
       }`}
     >
       <div className="flex items-center gap-2 min-w-0">
@@ -127,7 +130,18 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
             onClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+          <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+            {isSshLabeled && (
+              <span
+                className={`px-1.5 py-0.5 rounded-md font-mono text-[9.5px] font-semibold tracking-wider border shrink-0 transition-colors ${
+                  isActive
+                    ? 'bg-veron-control text-veron-muted border-veron-border'
+                    : 'bg-veron-control/60 text-veron-faint border-veron-borderSubtle'
+                }`}
+              >
+                SSH
+              </span>
+            )}
             <span
               onDoubleClick={() => setIsEditingName(true)}
               title={
@@ -137,18 +151,18 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
                   ? `${session.name} • ${currentCwd}\n${t.terminal.doubleClickRename}`
                   : `${session.name}\n${t.terminal.doubleClickRename}`
               }
-              className={`text-xs shrink-0 max-w-[280px] truncate tracking-tight cursor-pointer transition-colors ${
+              className={`text-xs shrink-0 max-w-[260px] truncate tracking-tight cursor-pointer transition-colors ${
                 isActive
                   ? 'text-veron-text font-semibold'
                   : 'text-veron-muted font-medium hover:text-veron-text'
               }`}
             >
-              {session.name}
+              {displayTitle}
             </span>
             {displayedProcess && (
               <span
                 className={`text-xs font-normal truncate min-w-0 shrink pointer-events-none select-none transition-opacity ${
-                  isActive ? 'opacity-35 text-veron-text' : 'opacity-25 text-veron-muted'
+                  isActive ? 'opacity-40 text-veron-text' : 'opacity-25 text-veron-muted'
                 }`}
                 title={displayedProcess}
               >
@@ -200,13 +214,13 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
       </div>
 
       {/* Action Controls */}
-      <div className="justify-self-end flex items-center gap-1 shrink-0">
+      <div className="justify-self-end flex items-center gap-0.5 shrink-0">
         {/* Manual Reconnect for remote sessions */}
         {session?.server_id && (!session.is_alive || session.status === 'failed') && (
           <button
             onClick={onReconnect}
             title={t.terminal.reconnectNow}
-            className="p-1 rounded text-veron-warning hover:text-veron-text hover:bg-veron-hover cursor-pointer transition-all duration-200 ease-apple press-scale"
+            className="p-1.5 rounded-md text-veron-warning hover:text-veron-text hover:bg-veron-control cursor-pointer transition-all duration-200 ease-apple press-scale"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -217,7 +231,7 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
           onClick={onExportSession}
           disabled={isExporting}
           title={t.terminal.exportLog}
-          className="p-1 rounded text-veron-muted hover:text-accent hover:bg-veron-hover cursor-pointer transition-all duration-200 ease-apple press-scale disabled:opacity-50"
+          className="p-1.5 rounded-md text-veron-faint hover:text-veron-text hover:bg-veron-control cursor-pointer transition-all duration-200 ease-apple press-scale disabled:opacity-50"
         >
           <Download className={`w-3.5 h-3.5 ${isExporting ? 'animate-bounce text-accent' : ''}`} />
         </button>
@@ -228,7 +242,7 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
             onSplit();
           }}
           title={t.terminal.splitPane}
-          className="p-1 rounded text-veron-muted hover:text-veron-text hover:bg-veron-hover transition-all duration-200 ease-apple press-scale"
+          className="p-1.5 rounded-md text-veron-faint hover:text-veron-text hover:bg-veron-control transition-all duration-200 ease-apple press-scale"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -239,7 +253,7 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
             onMaximize();
           }}
           title={isMaximized ? t.terminal.restorePane : t.terminal.maximizePane}
-          className="p-1 rounded text-veron-muted hover:text-veron-text hover:bg-veron-hover transition-all duration-200 ease-apple press-scale"
+          className="p-1.5 rounded-md text-veron-faint hover:text-veron-text hover:bg-veron-control transition-all duration-200 ease-apple press-scale"
         >
           {isMaximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
         </button>
@@ -250,7 +264,7 @@ export const TerminalHeader: React.FC<TerminalHeaderProps> = ({
             onClose();
           }}
           title={t.terminal.closeSession}
-          className="p-1 rounded text-veron-muted hover:text-red-400 hover:bg-veron-hover transition-all duration-200 ease-apple press-scale"
+          className="p-1.5 rounded-md text-veron-faint hover:text-veron-danger hover:bg-veron-dangerSoft transition-all duration-200 ease-apple press-scale"
         >
           <X className="w-3.5 h-3.5" />
         </button>

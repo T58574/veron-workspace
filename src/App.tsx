@@ -174,7 +174,7 @@ export const App: React.FC = () => {
         // therefore moves the pane instead of rebuilding it.
         key={pane.id}
         data-slot-index={isVisible ? idx : undefined}
-        className="flex-1 flex w-full h-full min-w-0 min-h-0 p-1 relative"
+        className="flex-1 flex w-full h-full min-w-0 min-h-0 p-0.5 relative"
       >
         <TerminalPane
           session={s}
@@ -256,7 +256,7 @@ export const App: React.FC = () => {
         <UpdateBanner onToast={showToast} />
 
         {/* Terminal Grid Container */}
-        <main className="flex-1 p-2 min-h-0 min-w-0 overflow-hidden flex flex-col">
+        <main className="flex-1 p-1.5 min-h-0 min-w-0 overflow-hidden flex flex-col">
           <GridLayout
             layoutMode={currentLayoutMode}
             maximizedPaneIndex={maximizedPaneIndex}

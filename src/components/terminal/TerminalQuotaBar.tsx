@@ -125,26 +125,26 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className={`relative h-6 px-2.5 rounded-lg flex items-center gap-2 select-none cursor-default border font-mono text-[10px] tabular-nums transition-colors duration-150 shrink-0 ${
-        isActive
-          ? 'bg-veron-bg/60 border-veron-borderSubtle text-veron-muted hover:border-veron-border'
-          : 'bg-veron-bg/35 border-veron-borderSubtle/60 text-veron-faint hover:border-veron-borderSubtle'
+      className={`relative h-7 px-2.5 rounded-lg flex items-center select-none cursor-default font-mono tabular-nums transition-colors duration-150 shrink-0 hover:bg-veron-hover ${
+        isActive ? 'text-veron-muted' : 'text-veron-faint'
       }`}
     >
-      {/* Inline 3-bar strip: CTX | 5h | 7d */}
-      <div className="flex items-center gap-2 min-w-0">
+      {/* Open, airy inline 3-bar strip: CTX | 5h | 7d */}
+      <div className="flex items-center gap-2.5 @md:gap-3.5 @lg:gap-4 min-w-0">
         {context && ctxPct !== null && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="uppercase tracking-wider text-[9px] text-veron-faint">
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="uppercase tracking-wider text-[10px] text-veron-faint">
               {t.terminal.quotaContextShort}
             </span>
-            <div className="hidden @md:block w-10 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
+            <div className="hidden @md:block w-12 @lg:w-16 h-1.5 rounded-full bg-veron-controlHover overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(ctxTone)}`}
                 style={{ width: `${Math.max(2, ctxPct)}%` }}
               />
             </div>
-            <span className={`font-medium ${toneTextClass(ctxTone)}`}>{ctxPct}%</span>
+            <span className={`text-[11px] font-semibold ${toneTextClass(ctxTone)}`}>
+              {ctxPct}%
+            </span>
             {context.is_thinking && (
               <span
                 className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse shrink-0"
@@ -155,30 +155,36 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
         )}
 
         {pct5h !== null && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {context && <span className="text-veron-borderStrong">|</span>}
-            <span className="text-[9px] text-veron-faint">{t.terminal.quota5hShort}</span>
-            <div className="hidden @md:block w-8 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {context && <span className="w-px h-3 bg-veron-border shrink-0" aria-hidden="true" />}
+            <span className="text-[10px] text-veron-faint">{t.terminal.quota5hShort}</span>
+            <div className="hidden @md:block w-10 @lg:w-14 h-1.5 rounded-full bg-veron-controlHover overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(quota5hTone)}`}
                 style={{ width: `${Math.max(2, pct5h)}%` }}
               />
             </div>
-            <span className={`font-medium ${toneTextClass(quota5hTone)}`}>{pct5h}%</span>
+            <span className={`text-[11px] font-semibold ${toneTextClass(quota5hTone)}`}>
+              {pct5h}%
+            </span>
           </div>
         )}
 
         {pct7d !== null && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            {(context || pct5h !== null) && <span className="text-veron-borderStrong">|</span>}
-            <span className="text-[9px] text-veron-faint">{t.terminal.quota7dShort}</span>
-            <div className="hidden @lg:block w-8 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {(context || pct5h !== null) && (
+              <span className="w-px h-3 bg-veron-border shrink-0" aria-hidden="true" />
+            )}
+            <span className="text-[10px] text-veron-faint">{t.terminal.quota7dShort}</span>
+            <div className="hidden @lg:block w-14 h-1.5 rounded-full bg-veron-controlHover overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(quota7dTone)}`}
                 style={{ width: `${Math.max(2, pct7d)}%` }}
               />
             </div>
-            <span className={`font-medium ${toneTextClass(quota7dTone)}`}>{pct7d}%</span>
+            <span className={`text-[11px] font-semibold ${toneTextClass(quota7dTone)}`}>
+              {pct7d}%
+            </span>
           </div>
         )}
       </div>

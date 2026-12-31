@@ -285,16 +285,23 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
         termRef.current?.focus();
       }}
       style={{ backgroundColor: 'var(--veron-terminal-bg)' }}
-      className={`relative flex flex-col flex-1 min-w-0 min-h-0 rounded-2xl overflow-hidden transition-all duration-200 ease-apple ${
+      className={`relative flex flex-col flex-1 min-w-0 min-h-0 rounded-xl overflow-hidden transition-all duration-200 ease-apple ${
         isDragOver
           ? 'border border-accent ring-1 ring-accent/50 bg-accent/5 shadow-pane-accent scale-[0.995]'
           : isBelling
           ? 'border border-accent shadow-pane-accent animate-pulse'
           : isActive
-            ? 'border border-accent/45 shadow-pane-active'
+            ? 'border border-veron-borderStrong shadow-pane'
             : 'border border-veron-border hover:border-veron-borderStrong shadow-pane'
       }`}
     >
+      {/* Subtle top-edge focus accent line */}
+      {isActive && !isDragOver && !isBelling && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 inset-x-10 h-px bg-gradient-to-r from-transparent via-accent/65 to-transparent z-40"
+        />
+      )}
       {/* Precision Pane Header */}
       <TerminalHeader
         isActive={isActive}

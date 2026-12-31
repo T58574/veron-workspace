@@ -30,12 +30,18 @@ const RailButton: React.FC<RailButtonProps> = ({ title, active, onClick, childre
     title={title}
     aria-label={title}
     aria-pressed={active}
-    className={`w-9 h-9 rounded-2xl flex items-center justify-center transition-all press-scale ${
+    className={`relative w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-150 press-scale cursor-pointer ${
       active
-        ? 'bg-veron-controlHover text-accent shadow-sm'
-        : 'text-veron-muted hover:text-veron-text hover:bg-veron-control'
+        ? 'bg-accent/12 text-accent'
+        : 'text-veron-faint hover:text-veron-text hover:bg-veron-control'
     }`}
   >
+    {active && (
+      <span
+        aria-hidden="true"
+        className="absolute -left-1.5 top-2 bottom-2 w-0.5 rounded-r-full bg-accent"
+      />
+    )}
     {children}
   </button>
 );
@@ -47,15 +53,15 @@ export const AppRail: React.FC<AppRailProps> = ({
   onToggleRemoteModal,
 }) => {
   return (
-    <aside className="w-[52px] h-full flex flex-col items-center justify-between py-3 border-r border-veron-border bg-veron-sidebar shrink-0 z-30 select-none">
+    <aside className="w-12 h-full flex flex-col items-center justify-between py-2.5 border-r border-veron-borderSubtle bg-veron-sidebar shrink-0 z-30 select-none">
       {/* Top Group: Main Views */}
-      <div className="flex flex-col items-center gap-2">
+      <div className="flex flex-col items-center gap-1.5">
         <RailButton
           title="Терминалы"
           active={activeView === 'terminals'}
           onClick={() => onSelectView('terminals')}
         >
-          <Home className="w-[19px] h-[19px] stroke-[1.85]" />
+          <Home className="w-[18px] h-[18px] stroke-[1.75]" />
         </RailButton>
 
         <RailButton
@@ -63,7 +69,7 @@ export const AppRail: React.FC<AppRailProps> = ({
           active={activeView === 'captures'}
           onClick={() => onSelectView(activeView === 'captures' ? 'terminals' : 'captures')}
         >
-          <ImageIcon className="w-[19px] h-[19px] stroke-[1.85]" />
+          <ImageIcon className="w-[18px] h-[18px] stroke-[1.75]" />
         </RailButton>
 
         <RailButton
@@ -71,28 +77,28 @@ export const AppRail: React.FC<AppRailProps> = ({
           active={activeView === 'configs'}
           onClick={() => onSelectView(activeView === 'configs' ? 'terminals' : 'configs')}
         >
-          <FileCode2 className="w-[19px] h-[19px] stroke-[1.85]" />
+          <FileCode2 className="w-[18px] h-[18px] stroke-[1.75]" />
         </RailButton>
       </div>
 
       {/* Bottom Group: Phone Remote & Settings */}
-      <div className="flex flex-col items-center gap-2">
+      <div className="flex flex-col items-center gap-1.5">
         <RailButton
           title="Доступ с телефона (Wi-Fi QR)"
           active={isRemoteModalOpen}
           onClick={onToggleRemoteModal}
         >
-          <Smartphone className="w-[19px] h-[19px] stroke-[1.85]" />
+          <Smartphone className="w-[18px] h-[18px] stroke-[1.75]" />
         </RailButton>
 
-        <div className="w-5 h-[1px] bg-veron-borderSubtle my-0.5" />
+        <div className="w-4 h-px bg-veron-borderSubtle my-0.5" />
 
         <RailButton
           title="Настройки"
           active={activeView === 'settings'}
           onClick={() => onSelectView(activeView === 'settings' ? 'terminals' : 'settings')}
         >
-          <Settings className="w-[19px] h-[19px] stroke-[1.85]" />
+          <Settings className="w-[18px] h-[18px] stroke-[1.75]" />
         </RailButton>
       </div>
     </aside>
