@@ -51,9 +51,9 @@ pub fn format_tinyasr_words(words: &[tinyasr::Word], need_leading_space: bool) -
 pub fn release_combo_modifiers(ctrl: bool, alt: bool, shift: bool, win: bool) {
     use std::mem::size_of;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-        KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
-        VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, VK_LCONTROL,
+        VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
     };
 
     let make_up = |vk: u16, ext: bool| -> INPUT {
@@ -131,7 +131,11 @@ pub fn inject_diff(backspaces: usize, append: &str) -> Result<(), String> {
                     wVk: if scan == 0 { vk } else { 0 },
                     wScan: scan,
                     dwFlags: if scan == 0 {
-                        if up { KEYEVENTF_KEYUP } else { 0 }
+                        if up {
+                            KEYEVENTF_KEYUP
+                        } else {
+                            0
+                        }
                     } else {
                         KEYEVENTF_SCANCODE | if up { KEYEVENTF_KEYUP } else { 0 }
                     },
@@ -179,7 +183,13 @@ pub fn inject_diff(backspaces: usize, append: &str) -> Result<(), String> {
     }
 
     for batch in inputs.chunks(64) {
-        let sent = unsafe { SendInput(batch.len() as u32, batch.as_ptr(), size_of::<INPUT>() as i32) };
+        let sent = unsafe {
+            SendInput(
+                batch.len() as u32,
+                batch.as_ptr(),
+                size_of::<INPUT>() as i32,
+            )
+        };
         if sent as usize != batch.len() {
             return Err(format!(
                 "SendInput delivered {}/{} voice input events",

@@ -73,10 +73,7 @@ pub fn validate_model_pack(pack: &str) -> Result<String, String> {
     if SUPPORTED_MODEL_PACKS.contains(&clean.as_str()) {
         Ok(clean)
     } else {
-        Err(format!(
-            "Unsupported TinyASR model pack '{}'",
-            pack
-        ))
+        Err(format!("Unsupported TinyASR model pack '{}'", pack))
     }
 }
 
@@ -162,7 +159,11 @@ async fn download_and_gunzip(
 
         let total_done = base_downloaded + file_downloaded;
         let denom = estimated_total.max(total_done).max(1);
-        let pct = total_done.saturating_mul(100).checked_div(denom).unwrap_or(0).min(99) as u8;
+        let pct = total_done
+            .saturating_mul(100)
+            .checked_div(denom)
+            .unwrap_or(0)
+            .min(99) as u8;
         let mut p = progress.write();
         p.downloaded_bytes = total_done;
         p.total_bytes = denom;

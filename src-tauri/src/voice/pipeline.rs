@@ -172,8 +172,12 @@ impl VoiceManager {
                 }
 
                 if !is_pack_downloaded(&models_dir, &valid_pack) {
-                    download_pack(models_dir.clone(), valid_pack.clone(), this.progress.clone())
-                        .await?;
+                    download_pack(
+                        models_dir.clone(),
+                        valid_pack.clone(),
+                        this.progress.clone(),
+                    )
+                    .await?;
                 }
 
                 {
@@ -293,9 +297,7 @@ impl VoiceManager {
         let mut open_emitted = String::new();
         let mut pending_partial: Option<String> = None;
 
-        let flush_partial = |next: &str,
-                             open_emitted: &mut String,
-                             last_inject: &mut Instant| {
+        let flush_partial = |next: &str, open_emitted: &mut String, last_inject: &mut Instant| {
             let (bs, add) = compute_streaming_diff(open_emitted, next);
             if bs > 0 || !add.is_empty() {
                 if let Err(e) = inject_diff(bs, &add) {

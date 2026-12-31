@@ -160,7 +160,9 @@ pub fn is_ssh_disconnect_output(data: &[u8]) -> bool {
             return true;
         }
         if line.starts_with(b"Connection to ")
-            && line.windows(CLOSED_SUFFIX.len()).any(|w| w == CLOSED_SUFFIX)
+            && line
+                .windows(CLOSED_SUFFIX.len())
+                .any(|w| w == CLOSED_SUFFIX)
         {
             return true;
         }

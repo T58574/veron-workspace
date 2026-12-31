@@ -188,20 +188,24 @@ pub async fn upload_workspace_file(
     const MAX_UPLOAD_SIZE: u64 = 1024 * 1024 * 1024; // 1 GB max upload body
 
     loop {
-        let field_opt = multipart
-            .next_field()
-            .await
-            .map_err(|e| (StatusCode::BAD_REQUEST, format!("Malformed multipart upload: {}", e)))?;
+        let field_opt = multipart.next_field().await.map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                format!("Malformed multipart upload: {}", e),
+            )
+        })?;
         let Some(mut field) = field_opt else {
             break;
         };
         if let Some(name) = field.file_name() {
             saved_filename = name.to_string();
             loop {
-                let chunk_opt = field
-                    .chunk()
-                    .await
-                    .map_err(|e| (StatusCode::BAD_REQUEST, format!("Upload stream interrupted: {}", e)))?;
+                let chunk_opt = field.chunk().await.map_err(|e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        format!("Upload stream interrupted: {}", e),
+                    )
+                })?;
                 let Some(chunk) = chunk_opt else {
                     break;
                 };

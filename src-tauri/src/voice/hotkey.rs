@@ -78,8 +78,8 @@ pub fn parse_ptt_hotkey(spec: &str) -> Result<ParsedPttHotkey, String> {
         }
     }
 
-    let vk = trigger_vk
-        .ok_or_else(|| format!("Voice hotkey '{}' must include a trigger key", spec))?;
+    let vk =
+        trigger_vk.ok_or_else(|| format!("Voice hotkey '{}' must include a trigger key", spec))?;
     Ok(ParsedPttHotkey {
         require_ctrl,
         require_alt,
@@ -122,7 +122,9 @@ impl PttHotkeyHandle {
                     {
                         *self.status.lock() = HotkeyStatus {
                             registered: false,
-                            error: Some("Global push-to-talk hotkey is only supported on Windows".into()),
+                            error: Some(
+                                "Global push-to-talk hotkey is only supported on Windows".into(),
+                            ),
                         };
                     }
                 }

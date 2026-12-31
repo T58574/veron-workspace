@@ -971,7 +971,8 @@ fn is_subagent_transcript_file(tr_path: &Path) -> bool {
     }
     let head = String::from_utf8_lossy(&head_buf[..n]);
     let first = head.lines().next().unwrap_or("");
-    (first.contains("\"type\":\"SYSTEM_MESSAGE\"") || first.contains("\"type\": \"SYSTEM_MESSAGE\""))
+    (first.contains("\"type\":\"SYSTEM_MESSAGE\"")
+        || first.contains("\"type\": \"SYSTEM_MESSAGE\""))
         && first.contains("sender=")
 }
 
@@ -1112,29 +1113,29 @@ fn fetch_remote_telemetry(
             let stdout = String::from_utf8_lossy(&output.stdout);
             match serde_json::from_str::<serde_json::Value>(stdout.trim()) {
                 Ok(val) => {
-                    let context = val
-                        .get("context_tail")
-                        .and_then(|v| v.as_str())
-                        .and_then(|tail| {
-                            let conv_id = val
-                                .get("conversation_id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("");
-                            let mtime = val
-                                .get("last_modified_ms")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0);
-                            let mut snap = parse_context_from_jsonl_tail(tail, conv_id, mtime)?;
-                            snap.title = val
-                                .get("title")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string);
-                            snap.workspace = val
-                                .get("workspace")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string);
-                            Some(snap)
-                        });
+                    let context =
+                        val.get("context_tail")
+                            .and_then(|v| v.as_str())
+                            .and_then(|tail| {
+                                let conv_id = val
+                                    .get("conversation_id")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("");
+                                let mtime = val
+                                    .get("last_modified_ms")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0);
+                                let mut snap = parse_context_from_jsonl_tail(tail, conv_id, mtime)?;
+                                snap.title = val
+                                    .get("title")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string);
+                                snap.workspace = val
+                                    .get("workspace")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string);
+                                Some(snap)
+                            });
                     let mut conversations = Vec::new();
                     if let Some(items) = val.get("conversations").and_then(|v| v.as_array()) {
                         for item in items {

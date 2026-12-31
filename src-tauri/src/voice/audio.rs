@@ -64,7 +64,8 @@ impl MonoResampler {
                     mono[idx - 1]
                 };
                 let s1 = mono[idx];
-                self.chunk_buf.push((s0 + (s1 - s0) * frac).clamp(-1.0, 1.0));
+                self.chunk_buf
+                    .push((s0 + (s1 - s0) * frac).clamp(-1.0, 1.0));
                 pos += step;
             }
             self.phase = pos - len as f64;
