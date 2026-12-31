@@ -118,10 +118,11 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## 6. Versioning & Releases
 
-Releases are **automated on push to `main`** via [.github/workflows/auto-release.yml](.github/workflows/auto-release.yml):
+Releases are **automated after green CI on push to `main`** via [.github/workflows/auto-release.yml](.github/workflows/auto-release.yml) (`workflow_run` on `CI`):
 
 - **Do NOT manually bump versions or push `vX.Y.Z` tags** to trigger a release. Pushing a tag alone does **not** run [.github/workflows/release-windows.yml](.github/workflows/release-windows.yml) (it only accepts `workflow_call` and `workflow_dispatch`).
-- On push to `main`, `auto-release.yml` runs `scripts/bump-version.mjs --auto`, commits `chore(release): bump version to <X.Y.Z>`, tags `v<X.Y.Z>`, and builds/publishes the Windows installer and Linux bridge.
+- Docs-only commits (`**.md`, `docs/**`) are ignored by [ci.yml](.github/workflows/ci.yml) and therefore do not trigger CI or auto-release.
+- On a passing push `CI` run on `main`, `auto-release.yml` checks that `HEAD` is still the tip of `main`, runs `scripts/bump-version.mjs --auto`, commits `chore(release): bump version to <X.Y.Z>`, tags `v<X.Y.Z>`, and builds/publishes the Windows installer and Linux bridge.
 - `auto-release.yml` **skips** a push when:
   - the `HEAD` commit subject starts with `chore(release):`,
   - the `HEAD` commit message contains `[skip release]`, `[no release]`, or `[skip ci]`, or

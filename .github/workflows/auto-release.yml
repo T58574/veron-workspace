@@ -1,20 +1,25 @@
 name: Auto-Bump Version & Release
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
 
 permissions:
   contents: write
 
 concurrency:
-  group: auto-release-${{ github.ref }}
+  group: auto-release-${{ github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: false
 
 jobs:
   bump:
     name: Bump Version & Tag
     runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
     outputs:
       bumped: ${{ steps.bump.outputs.bumped }}
       version: ${{ steps.bump.outputs.version }}
@@ -22,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v7
@@ -32,6 +38,13 @@ jobs:
         id: bump
         run: |
           set -euo pipefail
+
+          git fetch origin main --quiet
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "Superseded by a newer commit on main; skipping release."
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           HEAD_MSG="$(git log -1 --pretty=%B)"
           HEAD_SUBJECT="$(git log -1 --pretty=%s)"
