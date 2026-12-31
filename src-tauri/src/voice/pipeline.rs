@@ -66,35 +66,76 @@ fn split_preview_tail(committed: &str, open: &str) -> (String, String) {
 }
 
 /// Resolves the allowed TinyASR language subset from a user setting string
-/// (comma-separated codes like `"ru,en"`, `"ru"`, or `"auto"`). Falls back to
-/// all languages in the loaded pack when set to `"auto"` or when no requested
-/// code exists in the pack.
+/// (comma-separated codes like `"ru,en"`, `"ru"`, or `"auto"`), preserving the
+/// user's requested priority order. Falls back to all languages in the loaded
+/// pack when set to `"auto"` or when no requested code exists in the pack.
 pub fn resolve_session_langs<'a>(setting: &str, pack_langs: &[&'a str]) -> Vec<&'a str> {
     let trimmed = setting.trim().to_ascii_lowercase();
     if trimmed.is_empty() || trimmed == "auto" {
         return pack_langs.to_vec();
     }
 
-    let wanted: Vec<&str> = trimmed
+    let mut filtered: Vec<&'a str> = Vec::new();
+    for wanted in trimmed
         .split([',', '+', ' ', '\t'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .collect();
-    if wanted.is_empty() {
-        return pack_langs.to_vec();
+    {
+        if let Some(&pack_lang) = pack_langs.iter().find(|l| l.eq_ignore_ascii_case(wanted)) {
+            if !filtered.contains(&pack_lang) {
+                filtered.push(pack_lang);
+            }
+        }
     }
-
-    let filtered: Vec<&'a str> = pack_langs
-        .iter()
-        .copied()
-        .filter(|lang| wanted.iter().any(|w| lang.eq_ignore_ascii_case(w)))
-        .collect();
 
     if filtered.is_empty() {
         pack_langs.to_vec()
     } else {
         filtered
     }
+}
+
+/// Identifies the single best spoken language from `allowed` using `TinyLID`
+/// (with Silero VAD speech filtering and sister-language probability folding,
+/// e.g. folding `uk` probability into `ru` when `uk` is excluded).
+fn detect_spoken_lang<'a>(
+    lid: &tinyasr::lid::Model,
+    audio: &[f32],
+    allowed: &[&'a str],
+) -> Option<(&'a str, f32)> {
+    const MIN_SPEECH_SAMPLES: usize = 4_000; // 250 ms @ 16 kHz
+    if allowed.is_empty() || audio.len() < MIN_SPEECH_SAMPLES {
+        return None;
+    }
+    let speech_buf = lid.speech(audio);
+    let target = match speech_buf.as_deref() {
+        Some(s) if s.len() >= MIN_SPEECH_SAMPLES => s,
+        Some(_) => return None,
+        None => audio,
+    };
+    let probs = lid.predict_parallel(target, tinyasr::lid::Mode::Fast);
+    let restricted = lid.restrict(&probs, allowed);
+    for (code, prob) in lid.top(&restricted, allowed.len() + 2) {
+        if prob <= 0.0 {
+            continue;
+        }
+        if let Some(&matched) = allowed.iter().find(|l| l.eq_ignore_ascii_case(code)) {
+            return Some((matched, prob));
+        }
+    }
+    None
+}
+
+/// Runs a single-language full-context `Transcription` pass over the full
+/// recorded utterance so multi-sentence dictation never flips languages mid-way.
+fn transcribe_single_lang(models: &tinyasr::Models, audio: &[f32], lang: &str) -> String {
+    let mut out = String::new();
+    let tr = tinyasr::Transcription::new(models, audio, &[lang], tinyasr::DEFAULT_BEAM);
+    for words in tr {
+        let need_space = !out.is_empty() && !out.ends_with(' ');
+        out.push_str(&format_tinyasr_words(&words, need_space));
+    }
+    out.trim().to_string()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,6 +162,7 @@ pub struct VoiceManager {
     loaded: Arc<RwLock<Option<Arc<LoadedVoiceModels>>>>,
     is_listening: Arc<AtomicBool>,
     last_transcript: Arc<RwLock<String>>,
+    last_detected_lang: Arc<RwLock<Option<String>>>,
     hotkey_handle: Arc<PttHotkeyHandle>,
     download_in_flight: Arc<AtomicBool>,
     devices_cache: Arc<RwLock<(Option<Instant>, Vec<String>)>>,
@@ -143,6 +185,7 @@ impl VoiceManager {
         let loaded = Arc::new(RwLock::new(None));
         let is_listening = Arc::new(AtomicBool::new(false));
         let last_transcript = Arc::new(RwLock::new(String::new()));
+        let last_detected_lang = Arc::new(RwLock::new(None));
         let download_in_flight = Arc::new(AtomicBool::new(false));
 
         let (ptt_tx, ptt_rx) = sync_channel::<PttEvent>(16);
@@ -160,6 +203,7 @@ impl VoiceManager {
             loaded,
             is_listening,
             last_transcript,
+            last_detected_lang,
             hotkey_handle,
             download_in_flight,
             devices_cache: Arc::new(RwLock::new((None, Vec::new()))),
@@ -349,9 +393,32 @@ impl VoiceManager {
         let mut last_overlay_update = Instant::now() - Duration::from_millis(OVERLAY_THROTTLE_MS);
         let all_langs = models.asr.langs();
         let selected_langs = resolve_session_langs(&settings.voice_language, &all_langs);
-        let mut session =
-            tinyasr::Session::new(&models.asr, &selected_langs, tinyasr::Options::default());
+        let start_lang = self
+            .last_detected_lang
+            .read()
+            .as_deref()
+            .and_then(|last| {
+                selected_langs
+                    .iter()
+                    .copied()
+                    .find(|l| l.eq_ignore_ascii_case(last))
+            })
+            .or_else(|| selected_langs.first().copied())
+            .unwrap_or("")
+            .to_string();
 
+        let mut session = tinyasr::Session::new(
+            &models.asr,
+            &selected_langs,
+            tinyasr::Options {
+                start_lang,
+                ..tinyasr::Options::default()
+            },
+        );
+
+        let mut recorded_audio: Vec<f32> = Vec::with_capacity(16_000 * 10);
+        let mut live_lang_locked = selected_langs.len() <= 1;
+        let mut next_lid_check_samples: usize = 16_000;
         let mut committed_text = String::new();
         let mut open_partial = String::new();
         let mut menu_mask_alt = false;
@@ -443,6 +510,47 @@ impl VoiceManager {
                     if overlay_shown {
                         crate::control::overlay::set_voice_level(current_level);
                     }
+                    recorded_audio.extend_from_slice(&chunk);
+
+                    // Once ~1.0s of audio is captured in multi-lang mode (re-checked at
+                    // most once per second until confident), let TinyLID lock the live
+                    // preview session to the actual spoken language so preview text
+                    // never flickers between languages.
+                    if !live_lang_locked && recorded_audio.len() >= next_lid_check_samples {
+                        next_lid_check_samples = recorded_audio.len() + 16_000;
+                        if let Some(ref lid) = models.lid {
+                            if let Some((lang, prob)) =
+                                detect_spoken_lang(lid, &recorded_audio, &selected_langs)
+                            {
+                                if prob >= 0.72 {
+                                    live_lang_locked = true;
+                                    if !session.lang().eq_ignore_ascii_case(lang) {
+                                        tracing::debug!(
+                                            "TinyLID locked live preview to '{}' (p={:.2})",
+                                            lang,
+                                            prob
+                                        );
+                                        session = tinyasr::Session::new(
+                                            &models.asr,
+                                            &[lang],
+                                            tinyasr::Options::default(),
+                                        );
+                                        committed_text.clear();
+                                        open_partial.clear();
+                                        let events = session.push(&recorded_audio);
+                                        apply_events(
+                                            events,
+                                            &mut committed_text,
+                                            &mut open_partial,
+                                            &mut overlay_dirty,
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     let events = session.push(&chunk);
                     apply_events(
                         events,
@@ -461,6 +569,7 @@ impl VoiceManager {
 
         // Drain any remaining queued audio.
         while let Ok(chunk) = audio_rx.try_recv() {
+            recorded_audio.extend_from_slice(&chunk);
             let events = session.push(&chunk);
             apply_events(
                 events,
@@ -470,15 +579,47 @@ impl VoiceManager {
             );
         }
 
-        let final_events = session.finish();
-        apply_events(
-            final_events,
-            &mut committed_text,
-            &mut open_partial,
-            &mut overlay_dirty,
-        );
+        // In multi-language mode, identify the single spoken language over the
+        // entire utterance via TinyLID (with VAD + sister-language folding) and
+        // run a clean single-language full-context decode so sentences never mix
+        // languages.
+        let mut final_text = String::new();
+        let mut detected_lang: Option<String> = None;
+        if selected_langs.len() > 1 {
+            if let Some(ref lid) = models.lid {
+                if let Some((winner, prob)) =
+                    detect_spoken_lang(lid, &recorded_audio, &selected_langs)
+                {
+                    tracing::info!(
+                        "TinyLID selected '{}' (p={:.2}) from {:?} ({:.1}s audio)",
+                        winner,
+                        prob,
+                        selected_langs,
+                        recorded_audio.len() as f32 / 16_000.0
+                    );
+                    final_text = transcribe_single_lang(&models.asr, &recorded_audio, winner);
+                    detected_lang = Some(winner.to_string());
+                }
+            }
+        }
 
-        let final_text = format!("{committed_text}{open_partial}").trim().to_string();
+        if final_text.is_empty() {
+            let final_events = session.finish();
+            apply_events(
+                final_events,
+                &mut committed_text,
+                &mut open_partial,
+                &mut overlay_dirty,
+            );
+            final_text = format!("{committed_text}{open_partial}").trim().to_string();
+            if detected_lang.is_none() {
+                detected_lang = Some(session.lang().to_string());
+            }
+        }
+
+        if let Some(lang) = detected_lang {
+            *self.last_detected_lang.write() = Some(lang);
+        }
 
         if overlay_shown {
             crate::control::overlay::clear_voice();
@@ -510,8 +651,9 @@ mod tests {
     #[test]
     fn resolves_language_subsets_and_fallbacks() {
         let pack = ["en", "ru", "uk"];
-        assert_eq!(resolve_session_langs("ru,en", &pack), vec!["en", "ru"]);
-        assert_eq!(resolve_session_langs("RU, en", &pack), vec!["en", "ru"]);
+        assert_eq!(resolve_session_langs("ru,en", &pack), vec!["ru", "en"]);
+        assert_eq!(resolve_session_langs("RU, en", &pack), vec!["ru", "en"]);
+        assert_eq!(resolve_session_langs("en,ru", &pack), vec!["en", "ru"]);
         assert_eq!(resolve_session_langs("ru", &pack), vec!["ru"]);
         assert_eq!(resolve_session_langs("auto", &pack), vec!["en", "ru", "uk"]);
         assert_eq!(resolve_session_langs("", &pack), vec!["en", "ru", "uk"]);

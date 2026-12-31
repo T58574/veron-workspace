@@ -12,6 +12,8 @@ use std::sync::Arc;
 const HF_BASE_URL: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models";
 const VAD_FILE_GZ: &str = "silero_vad.onnx.gz";
 const VAD_FILE: &str = "silero_vad.onnx";
+const LID_FILE_GZ: &str = "tinylid.bin.gz";
+const LID_FILE: &str = "tinylid.bin";
 
 pub const SUPPORTED_MODEL_PACKS: &[&str] = &[
     "en-ru-uk",
@@ -65,6 +67,7 @@ impl ModelProgress {
 
 pub struct LoadedVoiceModels {
     pub asr: tinyasr::Models,
+    pub lid: Option<tinyasr::lid::Model>,
     pub pack: String,
 }
 
@@ -77,16 +80,17 @@ pub fn validate_model_pack(pack: &str) -> Result<String, String> {
     }
 }
 
-pub fn pack_paths(models_dir: &Path, pack: &str) -> (PathBuf, PathBuf) {
+pub fn pack_paths(models_dir: &Path, pack: &str) -> (PathBuf, PathBuf, PathBuf) {
     (
         models_dir.join(format!("{pack}.tzf")),
         models_dir.join(VAD_FILE),
+        models_dir.join(LID_FILE),
     )
 }
 
 pub fn is_pack_downloaded(models_dir: &Path, pack: &str) -> bool {
-    let (asr, vad) = pack_paths(models_dir, pack);
-    asr.is_file() && vad.is_file()
+    let (asr, vad, lid) = pack_paths(models_dir, pack);
+    asr.is_file() && vad.is_file() && lid.is_file()
 }
 
 pub fn dir_size_bytes(models_dir: &Path) -> u64 {
@@ -210,10 +214,10 @@ pub async fn download_pack(
     progress: Arc<RwLock<ModelProgress>>,
 ) -> Result<(), String> {
     let pack = validate_model_pack(&pack)?;
-    let (asr_path, vad_path) = pack_paths(&models_dir, &pack);
+    let (asr_path, vad_path, lid_path) = pack_paths(&models_dir, &pack);
 
-    // Approximate combined download size (~34 MiB for en-ru-uk + Silero VAD).
-    const ESTIMATED_TOTAL_BYTES: u64 = 34 * 1024 * 1024;
+    // Approximate combined download size (~38 MiB for en-ru-uk + Silero VAD + TinyLID).
+    const ESTIMATED_TOTAL_BYTES: u64 = 38 * 1024 * 1024;
 
     {
         let mut p = progress.write();
@@ -244,7 +248,7 @@ pub async fn download_pack(
     )
     .await?;
 
-    let _ = download_and_gunzip(
+    done = download_and_gunzip(
         &client,
         &format!("{HF_BASE_URL}/{VAD_FILE_GZ}"),
         &vad_path,
@@ -255,6 +259,23 @@ pub async fn download_pack(
     )
     .await?;
 
+    if let Err(err) = download_and_gunzip(
+        &client,
+        &format!("{HF_BASE_URL}/{LID_FILE_GZ}"),
+        &lid_path,
+        LID_FILE_GZ,
+        done,
+        ESTIMATED_TOTAL_BYTES.max(done),
+        &progress,
+    )
+    .await
+    {
+        tracing::warn!(
+            "TinyLID download failed (falling back to ASR lang scoring): {}",
+            err
+        );
+    }
+
     let mut p = progress.write();
     p.current_file = None;
     p.size_bytes = dir_size_bytes(&models_dir);
@@ -264,7 +285,7 @@ pub async fn download_pack(
 
 pub fn load_models_blocking(models_dir: &Path, pack: &str) -> Result<LoadedVoiceModels, String> {
     let pack = validate_model_pack(pack)?;
-    let (asr_path, vad_path) = pack_paths(models_dir, &pack);
+    let (asr_path, vad_path, lid_path) = pack_paths(models_dir, &pack);
 
     let asr_bytes = std::fs::read(&asr_path)
         .map_err(|e| format!("Failed to read TinyASR model '{pack}': {e}"))?;
@@ -282,5 +303,27 @@ pub fn load_models_blocking(models_dir: &Path, pack: &str) -> Result<LoadedVoice
         .unwrap_or(2);
     asr.set_threads(threads);
 
-    Ok(LoadedVoiceModels { asr, pack })
+    let lid = if lid_path.is_file() {
+        match std::fs::read(&lid_path)
+            .map_err(|e| format!("read error: {e}"))
+            .and_then(|bytes| {
+                let mut m = tinyasr::lid::Model::from_bytes(&bytes)
+                    .map_err(|e| format!("parse error: {e}"))?;
+                if let Err(e) = m.set_vad(&vad_bytes) {
+                    tracing::warn!("TinyLID set_vad failed: {}", e);
+                }
+                m.set_threads(threads);
+                Ok(m)
+            }) {
+            Ok(m) => Some(m),
+            Err(err) => {
+                tracing::warn!("Failed to load TinyLID model: {}", err);
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    Ok(LoadedVoiceModels { asr, lid, pack })
 }
