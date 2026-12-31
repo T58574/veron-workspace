@@ -113,3 +113,19 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - Follow **Conventional Commits** in English: `type(scope): imperative summary` (e.g., `feat(updater): add portable self-replace flow`, `fix(session): migrate legacy resources data dir`).
 - Make atomic commits and inspect `git diff --cached` before committing — never run blind `git add -A`.
 - Never commit secrets, `.env` files, personal usernames, absolute user-home paths, hostnames, internal IPs, or temporary debug files.
+
+---
+
+## 6. Versioning & Releases
+
+Releases are **automated on push to `main`** via [.github/workflows/auto-release.yml](.github/workflows/auto-release.yml):
+
+- **Do NOT manually bump versions or push `vX.Y.Z` tags** to trigger a release. Pushing a tag alone does **not** run [.github/workflows/release-windows.yml](.github/workflows/release-windows.yml) (it only accepts `workflow_call` and `workflow_dispatch`).
+- On push to `main`, `auto-release.yml` runs `scripts/bump-version.mjs --auto`, commits `chore(release): bump version to <X.Y.Z>`, tags `v<X.Y.Z>`, and builds/publishes the Windows installer and Linux bridge.
+- `auto-release.yml` **skips** a push when:
+  - the `HEAD` commit subject starts with `chore(release):`,
+  - the `HEAD` commit message contains `[skip release]`, `[no release]`, or `[skip ci]`, or
+  - `HEAD` already has a `vX.Y.Z` tag.
+- Use `[skip release]` in the commit body for docs, formatting, or follow-up cleanup commits that should not cut a new release.
+- Always pull/rebase `origin/main` **before** pushing, and pass `npm run verify` + `cargo fmt --check` locally so the auto-release does not build from a failing commit or get triggered by a merge commit.
+- If a specific commit/tag genuinely needs a manual build without auto-bumping, run `release-windows.yml` via `workflow_dispatch` (or `gh workflow run release-windows.yml`).
