@@ -335,10 +335,10 @@ mod win {
         SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetSystemMetrics, PeekMessageW,
-        RegisterClassExW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage,
-        UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTTRANSPARENT, HWND_TOPMOST, MSG, PM_REMOVE,
-        SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetSystemMetrics,
+        PeekMessageW, RegisterClassExW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
+        TranslateMessage, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, HTTRANSPARENT, HWND_TOPMOST,
+        MSG, PM_REMOVE, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
         SW_SHOWNOACTIVATE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WM_NCHITTEST, WNDCLASSEXW,
         WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         WS_POPUP,
@@ -380,6 +380,35 @@ mod win {
         w: i32,
         h: i32,
         scale: f32,
+    }
+
+    fn cursor_pos() -> Option<(i32, i32)> {
+        let mut pt = POINT { x: 0, y: 0 };
+        let ok = unsafe { GetCursorPos(&mut pt) };
+        if ok != 0 {
+            Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+
+    fn query_monitor_at(px: i32, py: i32) -> MonitorMetrics {
+        let monitors = crate::control::screen::list_monitors().unwrap_or_default();
+        let mon = monitors
+            .iter()
+            .find(|m| px >= m.x && px < m.x + m.width && py >= m.y && py < m.y + m.height)
+            .or_else(|| monitors.iter().find(|m| m.is_primary))
+            .or_else(|| monitors.first());
+        match mon {
+            Some(m) => MonitorMetrics {
+                x: m.x,
+                y: m.y,
+                w: m.width.max(640),
+                h: m.height.max(480),
+                scale: (m.scale_factor as f32).clamp(1.0, 3.0),
+            },
+            None => query_primary_monitor(),
+        }
     }
 
     fn query_primary_monitor() -> MonitorMetrics {
@@ -542,8 +571,8 @@ mod win {
     impl FontSet {
         fn new(scale: f32) -> Self {
             let scale_key = (scale * 100.0).round() as i32;
-            let body_h = (13.5 * scale * TEXT_SS as f32).round() as i32;
-            let badge_h = (10.0 * scale * TEXT_SS as f32).round() as i32;
+            let body_h = (14.5 * scale * TEXT_SS as f32).round() as i32;
+            let badge_h = (10.5 * scale * TEXT_SS as f32).round() as i32;
             Self {
                 scale_key,
                 body_ss: create_font(body_h, FW_MEDIUM as i32),
@@ -1192,6 +1221,7 @@ mod win {
     fn render_pill(
         hwnd: HWND,
         mon: MonitorMetrics,
+        anchor: Option<(i32, i32)>,
         kind: OverlayKind,
         mode: OverlayMode,
         master_alpha: f32,
@@ -1496,9 +1526,28 @@ mod win {
             ty += line.height;
         }
 
-        let top_margin = (12.0 * scale).round() as i32;
-        let dst_x = mon.x + (mon.w - surf_w) / 2;
-        let dst_y = mon.y + (top_margin - pad_top).max(0);
+        let edge_margin = (12.0 * scale).round() as i32;
+        let (dst_x, dst_y) = if let Some((ax, ay)) = anchor {
+            let gap_above = (18.0 * scale).round() as i32;
+            let gap_below = (24.0 * scale).round() as i32;
+            let min_left = mon.x + edge_margin;
+            let max_left = (mon.x + mon.w - edge_margin - pill_w).max(min_left);
+            let pill_left = (ax - pill_w / 2).clamp(min_left, max_left);
+
+            let min_top = mon.y + edge_margin;
+            let max_top = (mon.y + mon.h - edge_margin - pill_h).max(min_top);
+            let above_top = ay - gap_above - pill_h;
+            let pill_top = if above_top >= min_top {
+                above_top
+            } else {
+                (ay + gap_below).clamp(min_top, max_top)
+            };
+            (pill_left - pad_x, pill_top - pad_top)
+        } else {
+            let dst_x = mon.x + (mon.w - surf_w) / 2;
+            let dst_y = mon.y + (edge_margin - pad_top).max(0);
+            (dst_x, dst_y)
+        };
         surface.present(hwnd, dst_x, dst_y);
     }
 
@@ -1657,6 +1706,7 @@ mod win {
         let mut text_cache: Option<CachedTextLayout> = None;
         let mut surface_cache: Option<DibSurface> = None;
         let mut edge_cache: [Option<DibSurface>; 4] = [None, None, None, None];
+        let mut voice_anchor: Option<(i32, i32, MonitorMetrics)> = None;
         let mut visible = false;
         let mut edges_visible = false;
         let start = Instant::now();
@@ -1694,6 +1744,7 @@ mod win {
             };
 
             if mode == OverlayMode::Off || master_alpha <= 0.005 {
+                voice_anchor = None;
                 if visible {
                     unsafe {
                         ShowWindow(hwnd, SW_HIDE);
@@ -1717,17 +1768,37 @@ mod win {
             if last_mon_refresh.elapsed() >= Duration::from_secs(2) {
                 mon = query_primary_monitor();
                 last_mon_refresh = Instant::now();
-                let next_scale_key = (mon.scale * 100.0).round() as i32;
-                if next_scale_key != fonts.scale_key {
-                    fonts = FontSet::new(mon.scale);
-                    text_cache = None;
-                }
+            }
+
+            let (active_mon, anchor) = if kind == OverlayKind::Voice {
+                let (ax, ay, amon) = match voice_anchor {
+                    Some(v) => v,
+                    None => {
+                        let (cx, cy) =
+                            cursor_pos().unwrap_or((mon.x + mon.w / 2, mon.y + mon.h / 2));
+                        let amon = query_monitor_at(cx, cy);
+                        let v = (cx, cy, amon);
+                        voice_anchor = Some(v);
+                        v
+                    }
+                };
+                (amon, Some((ax, ay)))
+            } else {
+                voice_anchor = None;
+                (mon, None)
+            };
+
+            let next_scale_key = (active_mon.scale * 100.0).round() as i32;
+            if next_scale_key != fonts.scale_key {
+                fonts = FontSet::new(active_mon.scale);
+                text_cache = None;
             }
 
             let t_sec = start.elapsed().as_secs_f32();
             render_pill(
                 hwnd,
-                mon,
+                active_mon,
+                anchor,
                 kind,
                 mode,
                 master_alpha,
