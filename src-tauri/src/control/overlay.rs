@@ -32,6 +32,7 @@ pub struct OverlayStatus {
 struct OverlayInner {
     enabled: bool,
     edge: bool,
+    voice_active: bool,
     mode: OverlayMode,
     label: String,
     until_ms: u64,
@@ -43,6 +44,7 @@ impl Default for OverlayInner {
         Self {
             enabled: true,
             edge: true,
+            voice_active: false,
             mode: OverlayMode::Off,
             label: String::new(),
             until_ms: 0,
@@ -82,9 +84,44 @@ pub fn set_edge(edge: bool) {
 
 pub fn set_off() {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    st.voice_active = false;
     st.mode = OverlayMode::Off;
     st.until_ms = 0;
     st.label.clear();
+}
+
+/// Shows the native click-through overlay pill for active voice dictation,
+/// even when Agent Control's overlay toggle is turned off.
+pub fn pulse_voice(ttl_ms: u64, label: Option<&str>) {
+    #[cfg(windows)]
+    win::ensure_started();
+
+    let now = now_ms();
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let ttl = if ttl_ms == 0 {
+        DEFAULT_ACTIVE_TTL_MS
+    } else {
+        ttl_ms
+    };
+    st.voice_active = true;
+    st.mode = OverlayMode::Active;
+    st.until_ms = now.saturating_add(ttl);
+    st.label = label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Listening...")
+        .to_string();
+}
+
+/// Clears a voice dictation overlay pulse without disturbing an off control overlay.
+pub fn clear_voice() {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    if st.voice_active {
+        st.voice_active = false;
+        st.mode = OverlayMode::Off;
+        st.until_ms = 0;
+        st.label.clear();
+    }
 }
 
 pub fn pulse_active(ttl_ms: u64, label: Option<&str>) {
@@ -122,7 +159,7 @@ pub fn pulse_active(ttl_ms: u64, label: Option<&str>) {
 }
 
 fn effective_mode(st: &OverlayInner, now: u64) -> OverlayMode {
-    if !st.enabled {
+    if !st.enabled && !st.voice_active {
         return OverlayMode::Off;
     }
     match st.mode {

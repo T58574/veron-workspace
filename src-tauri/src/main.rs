@@ -16,6 +16,7 @@ mod server;
 mod session;
 mod ssh;
 mod updater;
+mod voice;
 mod win_platform;
 
 use browser::BrowserEvent;
@@ -519,6 +520,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let control_for_sig = control_manager.clone();
     let control_for_ctrlc = control_manager.clone();
 
+    let voice_manager = voice::VoiceManager::new(session_manager.clone());
+    let voice_for_server = voice_manager.clone();
+    let voice_for_sig = voice_manager.clone();
+    let voice_for_ctrlc = voice_manager.clone();
+
     let updater_manager = Arc::new(updater::UpdaterManager::new(veron_paths.updates_dir()));
     let updater_for_server = updater_manager.clone();
 
@@ -707,6 +713,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 lan_shutdown: Arc::new(parking_lot::Mutex::new(None)),
                 tunnel_supervisor: tunnel_for_server.clone(),
                 control: control_for_server.clone(),
+                voice: voice_for_server.clone(),
                 updater: updater_for_server,
                 daemon_mode: server_only,
                 shutdown_tx: shutdown_tx_for_server,
@@ -722,6 +729,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let router = create_router(state);
+            voice_for_server.startup_init();
             let addr = SocketAddr::new(host, port);
             match tokio::net::TcpListener::bind(addr).await {
                 Ok(listener) => {
@@ -791,12 +799,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match bind_rx.recv_timeout(std::time::Duration::from_secs(10)) {
         Ok(Ok(())) => {}
         Ok(Err(msg)) => {
+            voice_manager.shutdown();
             control_manager.shutdown();
             tunnel_supervisor.shutdown();
             session_manager.close_all();
             return Err(msg.into());
         }
         Err(_) => {
+            voice_manager.shutdown();
             control_manager.shutdown();
             tunnel_supervisor.shutdown();
             session_manager.close_all();
@@ -831,6 +841,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             let _ = session_manager_for_sig.save_session_snapshot();
+            voice_for_sig.shutdown();
             control_for_sig.shutdown();
             tunnel_for_sig.shutdown();
             session_manager_for_sig.close_all();
@@ -849,6 +860,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rt.block_on(async {
                 if tokio::signal::ctrl_c().await.is_ok() {
                     let _ = session_manager_for_ctrlc.save_session_snapshot();
+                    voice_for_ctrlc.shutdown();
                     control_for_ctrlc.shutdown();
                     tunnel_for_ctrlc.shutdown();
                     session_manager_for_ctrlc.close_all();

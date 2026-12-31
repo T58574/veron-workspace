@@ -4,6 +4,7 @@ import { GeneralSection } from './sections/GeneralSection';
 import { AppearanceSection } from './sections/AppearanceSection';
 import { TerminalSection } from './sections/TerminalSection';
 import { CapturesSection } from './sections/CapturesSection';
+import { VoiceSection } from './sections/VoiceSection';
 import { BridgeSection } from './sections/BridgeSection';
 import { ControlSection } from './sections/ControlSection';
 import { CapturesInfo, CapturePathFormat, SystemInfo, VeronSettings } from '../../types';
@@ -50,6 +51,7 @@ const VALID_TABS = new Set<SettingsTabId>([
   'appearance',
   'terminal',
   'captures',
+  'voice',
   'bridge',
   'control',
 ]);
@@ -57,8 +59,9 @@ const VALID_TABS = new Set<SettingsTabId>([
 const SEARCH_KEYWORD_MAP: { tab: SettingsTabId; terms: string[] }[] = [
   { tab: 'general', terms: ['lang', 'язык', 'cwd', 'папк', 'logs', 'логи', 'tunnel', 'туннель'] },
   { tab: 'appearance', terms: ['theme', 'тем', 'color', 'цвет', 'font', 'шрифт', 'accent'] },
-  { tab: 'terminal', terms: ['sound', 'звук', 'bell', 'колокол', 'аудио'] },
+  { tab: 'terminal', terms: ['sound', 'звук', 'bell', 'колокол', 'аудио', 'echo', 'эхо', 'ssh'] },
   { tab: 'captures', terms: ['captur', 'screen', 'скрин', 'сним', 'clean', 'очист'] },
+  { tab: 'voice', terms: ['voice', 'голос', 'mic', 'микрофон', 'asr', 'tinyasr', 'транскриб', 'диктов'] },
   { tab: 'bridge', terms: ['telegram', 'телеграм', 'тг', 'bot', 'бот', 'bridge', 'бридж', 'tunnel', 'туннель', 'vps', 'mind'] },
   { tab: 'control', terms: ['control', 'управлен', 'mcp', 'playwright', 'cdp', 'клик', 'мышь', 'agent', 'агент', 'overlay', 'apps'] },
 ];
@@ -240,6 +243,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClearVpsCaptures={onClearVpsCaptures}
                   onToast={onToast}
                 />
+              </div>
+            )}
+
+            {activeTab === 'voice' && (
+              <div className="space-y-6">
+                <SectionHeader title={t.settings.voice.title} subtitle={t.settings.voice.subtitle} />
+                <VoiceSection onToast={onToast} />
               </div>
             )}
 

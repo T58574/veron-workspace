@@ -201,6 +201,11 @@ impl VeronPaths {
         self.root.join("cache").join("bridge")
     }
 
+    /// Cached local TinyASR voice transcription models (`.tzf`, `silero_vad.onnx`, `tinylid.bin`).
+    pub fn voice_models_dir(&self) -> PathBuf {
+        self.root.join("models").join("tinyasr")
+    }
+
     /// The settings of the app.
     pub fn settings_file(&self) -> PathBuf {
         self.root.join("settings.json")

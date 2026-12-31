@@ -177,6 +177,18 @@ pub fn default_control_screenshot_quality() -> u8 {
     80
 }
 
+pub fn default_voice_hotkey() -> Option<String> {
+    Some("RightCtrl".to_string())
+}
+
+pub fn default_voice_language() -> String {
+    "auto".to_string()
+}
+
+pub fn default_voice_model_pack() -> String {
+    "en-ru-uk".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VeronSettings {
     #[serde(default)]
@@ -234,6 +246,24 @@ pub struct VeronSettings {
     /// Show native click-through on-screen agent activity indicator while Agent Control is acting.
     #[serde(default = "default_true")]
     pub control_overlay_enabled: bool,
+    /// Enable local real-time voice transcription via TinyASR.
+    #[serde(default)]
+    pub voice_enabled: bool,
+    /// Global push-to-talk hotkey for voice dictation (e.g. "RightCtrl", "F8", "Ctrl+Space").
+    #[serde(default = "default_voice_hotkey")]
+    pub voice_hotkey: Option<String>,
+    /// Target dictation language ("auto", "ru", "en", "uk", etc.).
+    #[serde(default = "default_voice_language")]
+    pub voice_language: String,
+    /// TinyASR model pack name downloaded from HuggingFace.
+    #[serde(default = "default_voice_model_pack")]
+    pub voice_model_pack: String,
+    /// Optional explicit microphone input device name (None = system default).
+    #[serde(default)]
+    pub voice_device: Option<String>,
+    /// Show native on-screen indicator pill while recording voice input.
+    #[serde(default = "default_true")]
+    pub voice_overlay_enabled: bool,
 }
 
 impl Default for VeronSettings {
@@ -259,6 +289,12 @@ impl Default for VeronSettings {
             control_screenshot_max_width: default_control_screenshot_max_width(),
             control_screenshot_quality: default_control_screenshot_quality(),
             control_overlay_enabled: true,
+            voice_enabled: false,
+            voice_hotkey: default_voice_hotkey(),
+            voice_language: default_voice_language(),
+            voice_model_pack: default_voice_model_pack(),
+            voice_device: None,
+            voice_overlay_enabled: true,
         }
     }
 }

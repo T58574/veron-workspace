@@ -46,6 +46,7 @@ pub struct AppState {
     pub lan_shutdown: Arc<parking_lot::Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     pub tunnel_supervisor: Arc<crate::reverse_tunnel::ReverseTunnelSupervisor>,
     pub control: Arc<crate::control::ControlManager>,
+    pub voice: Arc<crate::voice::VoiceManager>,
     pub updater: Arc<crate::updater::UpdaterManager>,
     pub daemon_mode: bool,
     pub shutdown_tx: Arc<tokio::sync::watch::Sender<bool>>,
@@ -93,6 +94,7 @@ impl AppState {
     pub fn for_test_with_token(manager: Arc<SessionManager>, token: &str) -> Self {
         let updates_dir = manager.paths().updates_dir();
         let control = crate::control::ControlManager::new(manager.clone());
+        let voice = crate::voice::VoiceManager::new(manager.clone());
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let (gui_bridge_tx, _) = tokio::sync::broadcast::channel(64);
         Self {
@@ -105,6 +107,7 @@ impl AppState {
             lan_shutdown: Arc::new(parking_lot::Mutex::new(None)),
             tunnel_supervisor: crate::reverse_tunnel::ReverseTunnelSupervisor::new(),
             control,
+            voice,
             updater: Arc::new(crate::updater::UpdaterManager::new(updates_dir)),
             daemon_mode: false,
             shutdown_tx: Arc::new(shutdown_tx),
@@ -696,6 +699,23 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/servers/{id}/control/provision",
             post(handlers::control::provision_server_control_handler),
+        )
+        // Local TinyASR real-time voice input routes
+        .route(
+            "/api/voice/status",
+            get(handlers::voice::get_voice_status_handler),
+        )
+        .route(
+            "/api/voice/settings",
+            post(handlers::voice::update_voice_settings_handler),
+        )
+        .route(
+            "/api/voice/model/download",
+            post(handlers::voice::download_voice_model_handler),
+        )
+        .route(
+            "/api/voice/model",
+            delete(handlers::voice::delete_voice_model_handler),
         )
         // WebSocket terminal multiplexer route
         .route(

@@ -6,6 +6,7 @@ import {
   HardDrive,
   Send,
   MousePointerClick,
+  Mic,
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
@@ -14,6 +15,7 @@ export type SettingsTabId =
   | 'appearance'
   | 'terminal'
   | 'captures'
+  | 'voice'
   | 'bridge'
   | 'control';
 
@@ -61,6 +63,12 @@ export const SettingsNav: React.FC<SettingsNavProps> = ({
       label: t.settings.nav.captures,
       icon: <HardDrive className="w-4 h-4" />,
       keywords: ['captures', 'снимки', 'экрана', 'скриншоты', 'screen', 'очистка', 'storage', 'файлы'],
+    },
+    {
+      id: 'voice',
+      label: t.settings.nav.voice,
+      icon: <Mic className="w-4 h-4" />,
+      keywords: ['voice', 'голос', 'mic', 'микрофон', 'asr', 'tinyasr', 'транскрибация', 'диктовка', 'hotkey'],
     },
     {
       id: 'bridge',

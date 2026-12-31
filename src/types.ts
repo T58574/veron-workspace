@@ -90,6 +90,12 @@ export interface VeronSettings {
   control_browser_cdp_port?: number | null;
   control_screenshot_max_width?: number;
   control_screenshot_quality?: number;
+  voice_enabled?: boolean;
+  voice_hotkey?: string | null;
+  voice_language?: string;
+  voice_model_pack?: string;
+  voice_device?: string | null;
+  voice_overlay_enabled?: boolean;
 }
 
 export interface CaptureDailyStat {

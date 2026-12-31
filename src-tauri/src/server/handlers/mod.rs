@@ -13,4 +13,5 @@ pub mod system;
 pub mod terminal_ws;
 pub mod tools;
 pub mod updater;
+pub mod voice;
 pub mod workspaces;
