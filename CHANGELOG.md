@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-31
+
+### Added
+
+- **overlay:** Redesigned DPI-aware voice dictation preview pill and agent mode indicators (`observe` / `control`) with crisp offscreen rendering and automatic placement near the mouse cursor.
+- **voice:** Added TinyLID single-language decoding when multiple languages are enabled and preserved explicit language order during recognition.
+
+### Changed
+
+- **ui:** Moved the quota telemetry strip into the terminal pane header, unboxed the wide header strip, and refined shell chrome (`AppRail`, `TopBar`, `TerminalHeader`).
+- **voice:** Replaced native `<select>` controls in Settings → Voice with custom dropdowns and redesigned language toggle chips.
+- **ci:** Switched releases to manual `v*` tag triggers and documented the Windows local build/test loop in `AGENTS.md`.
+
 ## [3.1.2] - 2026-12-31
 
 ### Changed
