@@ -8,7 +8,6 @@ import { useI18n } from '../i18n';
 import { IndicatorStatus } from './VeronStatusIndicator';
 import { TerminalEmptySlot } from './terminal/TerminalEmptySlot';
 import { TerminalHeader } from './terminal/TerminalHeader';
-import { TerminalQuotaBar } from './terminal/TerminalQuotaBar';
 import { useTerminalSearch } from './terminal/useTerminalSearch';
 import { useTerminalClipboard } from './terminal/useTerminalClipboard';
 import { useSmoothCursor } from './terminal/useSmoothCursor';
@@ -26,6 +25,7 @@ export interface TerminalPaneProps {
   onRename?: (newName: string) => void;
   onStatusChange?: (sessionId: string, status: IndicatorStatus) => void;
   onActiveProcessChange?: (sessionId: string, activeProcess: string | null) => void;
+  onCwdChange?: (sessionId: string, cwd: string) => void;
   activeTheme: VeronTheme;
   onToast: (msg: string) => void;
   capturePathFormat?: CapturePathFormat;
@@ -51,6 +51,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   onRename,
   onStatusChange,
   onActiveProcessChange,
+  onCwdChange,
   onReconnect,
   activeTheme,
   onToast,
@@ -77,6 +78,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const sessionId = session?.id;
   const sessionCwd = session?.cwd;
   const sessionName = session?.name;
+  const handleCwdChange = useCallback(
+    (cwd: string) => {
+      setCurrentCwd(cwd);
+      if (sessionId && cwd) {
+        onCwdChange?.(sessionId, cwd);
+      }
+    },
+    [sessionId, onCwdChange]
+  );
   const effectiveCwd = currentCwd || sessionCwd || '';
   const newName = isEditingName ? (nameDraft ?? sessionName ?? '') : (sessionName ?? '');
   const isLoading = Boolean(sessionId && loadedSessionId !== sessionId);
@@ -161,7 +171,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     setSearchMatchIndex,
     setSearchMatchTotal,
     checkAwaitingInputOrCompletion,
-    setCurrentCwd,
+    setCurrentCwd: handleCwdChange,
     setIsBelling,
     activeProcessTitleRef,
     setActiveProcessTitle,
@@ -256,12 +266,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   }
 
   const displayedProcess = activeProcessTitle || session?.active_process || null;
-  const isAgyTelemetryRelevant = Boolean(
-    session.is_alive &&
-      (isAntigravity ||
-        session.server_id ||
-        (displayedProcess && /agy|antigravity|gemini|claude|codex/i.test(displayedProcess)))
-  );
 
   return (
     <div
@@ -389,14 +393,6 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </button>
         )}
       </div>
-
-      {/* Slim Context & Quota Telemetry Scale (weekly limits on hover) */}
-      <TerminalQuotaBar
-        serverId={session.server_id ?? null}
-        cwd={session.cwd}
-        enabled={isAgyTelemetryRelevant}
-        isActive={isActive}
-      />
     </div>
   );
 };

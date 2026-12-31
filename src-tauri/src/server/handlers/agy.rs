@@ -442,6 +442,22 @@ pub struct AgyUsageGroup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgyConversationSummary {
+    pub conversation_id: String,
+    pub title: String,
+    pub workspace: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub percent: u8,
+    pub remaining_percent: u8,
+    pub used_tokens: u64,
+    pub max_tokens: u64,
+    pub is_thinking: bool,
+    pub is_active: bool,
+    pub last_modified_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgyContextSnapshot {
     pub used_tokens: u64,
     pub remaining_tokens: u64,
@@ -455,6 +471,10 @@ pub struct AgyContextSnapshot {
     pub model: Option<String>,
     pub is_thinking: bool,
     pub conversation_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     pub last_modified_ms: u64,
 }
 
@@ -476,6 +496,8 @@ pub struct AgyTelemetryResponse {
     pub server_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<AgyContextSnapshot>,
+    #[serde(default)]
+    pub conversations: Vec<AgyConversationSummary>,
     pub groups: Vec<AgyUsageGroup>,
     pub cached_context: bool,
     pub cached_quota: bool,
@@ -486,6 +508,7 @@ pub struct AgyTelemetryResponse {
 #[derive(Debug, Clone, Default)]
 struct ContextCacheEntry {
     context: Option<AgyContextSnapshot>,
+    conversations: Vec<AgyConversationSummary>,
     fetched_at: Option<Instant>,
 }
 
@@ -639,12 +662,15 @@ pub fn parse_context_from_jsonl_tail(
         model: last_model,
         is_thinking,
         conversation_id: conversation_id.to_string(),
+        title: None,
+        workspace: None,
         last_modified_ms,
     })
 }
 
 const REMOTE_AGY_TELEMETRY_SCRIPT: &str = r#"
-import json, os, shutil, subprocess, sys
+import json, os, shutil, sqlite3, subprocess, sys
+from urllib.parse import unquote
 
 req = json.loads(sys.stdin.read() or "{}")
 want_context = bool(req.get("want_context", True))
@@ -652,80 +678,231 @@ want_quota = bool(req.get("want_quota", False))
 tail_bytes = int(req.get("tail_bytes", 49152))
 req_conv = (req.get("conversation_id") or "").strip()
 req_cwd = (req.get("cwd") or "").strip().rstrip("/\\")
+req_title = (req.get("title") or "").strip().lower()
 
-out = {"ok": True, "context_tail": None, "conversation_id": None, "last_modified_ms": 0, "groups": None, "error": None}
+out = {
+    "ok": True,
+    "context_tail": None,
+    "conversation_id": None,
+    "title": None,
+    "workspace": None,
+    "last_modified_ms": 0,
+    "conversations": [],
+    "groups": None,
+    "error": None,
+}
 
-def matches_cwd(tr_path, cwd_hint):
-    if not cwd_hint:
-        return False
+def norm_path(p):
+    if not p:
+        return ""
+    s = p.replace("\\", "/").strip()
+    if s.startswith("file://"):
+        s = unquote(s[7:])
+    if len(s) >= 3 and s[0] == "/" and s[2] == ":":
+        s = s[1:]
+    return s.rstrip("/")
+
+def parse_workspace(raw_uris):
+    if not raw_uris:
+        return ""
+    try:
+        arr = json.loads(raw_uris) if isinstance(raw_uris, str) else raw_uris
+        if isinstance(arr, list) and arr:
+            return norm_path(str(arr[0]))
+    except Exception:
+        pass
+    return norm_path(str(raw_uris))
+
+def find_transcript(brain_dir, conv_id):
+    logs_dir = os.path.join(brain_dir, conv_id, ".system_generated", "logs")
+    for fname in ("transcript.jsonl", "transcript_full.jsonl"):
+        p = os.path.join(logs_dir, fname)
+        if os.path.isfile(p):
+            try:
+                st = os.stat(p)
+                return p, st.st_mtime, st.st_size
+            except OSError:
+                pass
+    return None, 0.0, 0
+
+def is_subagent_transcript(tr_path):
     try:
         with open(tr_path, "rb") as f:
-            head = f.read(16384).decode("utf-8", errors="ignore")
-        if cwd_hint in head:
-            return True
-        base = os.path.basename(cwd_hint)
-        if len(base) >= 4 and (f"/{base}" in head or f"\\{base}" in head):
-            return True
+            head = f.read(2048).decode("utf-8", errors="ignore")
+        first = head.splitlines()[0] if head else ""
+        if '"type":"SYSTEM_MESSAGE"' in first or '"type": "SYSTEM_MESSAGE"' in first:
+            if "sender=" in first:
+                return True
     except OSError:
         pass
     return False
 
+def read_tail(tr_path, size):
+    try:
+        with open(tr_path, "rb") as f:
+            if size > tail_bytes:
+                f.seek(size - tail_bytes)
+            return f.read().decode("utf-8", errors="ignore")
+    except OSError:
+        return None
+
 if want_context:
-    brain = os.path.expanduser("~/.gemini/antigravity-cli/brain")
-    best = None
-    if os.path.isdir(brain):
-        if req_conv and not req_conv.startswith(".") and "/" not in req_conv and "\\" not in req_conv:
-            tr = os.path.join(brain, req_conv, ".system_generated", "logs", "transcript.jsonl")
-            if os.path.isfile(tr):
-                try:
-                    st = os.stat(tr)
-                    best = (st.st_mtime, req_conv, tr, st.st_size)
-                except OSError:
-                    pass
-        if best is None:
-            try:
-                entries = []
-                for name in os.listdir(brain):
-                    if name.startswith("."):
-                        continue
-                    p = os.path.join(brain, name)
-                    if os.path.isdir(p):
-                        try:
-                            entries.append((os.path.getmtime(p), name, p))
-                        except OSError:
-                            pass
-                entries.sort(reverse=True)
-                candidates = []
-                for _, name, p in entries[:10]:
-                    tr = os.path.join(p, ".system_generated", "logs", "transcript.jsonl")
-                    if os.path.isfile(tr):
-                        try:
-                            st = os.stat(tr)
-                            candidates.append((st.st_mtime, name, tr, st.st_size))
-                        except OSError:
-                            pass
-                candidates.sort(reverse=True)
-                if req_cwd:
-                    for cand in candidates:
-                        if matches_cwd(cand[2], req_cwd):
-                            best = cand
-                            break
-                if best is None and candidates:
-                    best = candidates[0]
-            except OSError:
-                pass
-    if best is not None:
-        mtime, conv_id, tr_path, size = best
+    cli_dir = os.path.expanduser("~/.gemini/antigravity-cli")
+    brain = os.path.join(cli_dir, "brain")
+    presence_dir = os.path.join(cli_dir, "presence")
+    db_path = os.path.join(cli_dir, "conversation_summaries.db")
+    norm_cwd = norm_path(req_cwd)
+    if norm_cwd == "~":
+        norm_cwd = norm_path(os.path.expanduser("~"))
+    cwd_base = os.path.basename(norm_cwd) if norm_cwd else ""
+
+    candidates = []  # dicts: conv_id, title, workspace, is_active, mtime, size, tr_path
+
+    # Primary source: exact top-level conversations from SQLite metadata store
+    if os.path.isfile(db_path) and os.path.isdir(brain):
         try:
-            with open(tr_path, "rb") as f:
-                if size > tail_bytes:
-                    f.seek(size - tail_bytes)
-                raw = f.read().decode("utf-8", errors="ignore")
-            out["context_tail"] = raw
-            out["conversation_id"] = conv_id
-            out["last_modified_ms"] = int(mtime * 1000)
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.0)
+            rows = con.execute(
+                "SELECT conversation_id, title, workspace_uris, not_fully_idle "
+                "FROM conversation_summaries "
+                "WHERE non_top_level = 0 AND (parent_conversation_id = '' OR parent_conversation_id IS NULL) "
+                "ORDER BY last_modified_time DESC LIMIT 20"
+            ).fetchall()
+            con.close()
+            for conv_id, title, ws_uris, not_idle in rows:
+                if not conv_id or conv_id.startswith("."):
+                    continue
+                tr_path, mtime, size = find_transcript(brain, conv_id)
+                if not tr_path:
+                    continue
+                lock_exists = os.path.exists(os.path.join(presence_dir, f"{conv_id}.lock"))
+                candidates.append({
+                    "conv_id": conv_id,
+                    "title": (title or "").strip(),
+                    "workspace": parse_workspace(ws_uris),
+                    "is_active": bool(not_idle) or lock_exists,
+                    "mtime": mtime,
+                    "size": size,
+                    "tr_path": tr_path,
+                })
+        except Exception:
+            pass
+
+    # Fallback when SQLite DB is absent or unreadable
+    if not candidates and os.path.isdir(brain):
+        try:
+            entries = []
+            for name in os.listdir(brain):
+                if name.startswith("."):
+                    continue
+                p = os.path.join(brain, name)
+                if os.path.isdir(p):
+                    try:
+                        entries.append((os.path.getmtime(p), name))
+                    except OSError:
+                        pass
+            entries.sort(reverse=True)
+            for _, name in entries[:25]:
+                tr_path, mtime, size = find_transcript(brain, name)
+                if not tr_path or is_subagent_transcript(tr_path):
+                    continue
+                lock_exists = os.path.exists(os.path.join(presence_dir, f"{name}.lock"))
+                candidates.append({
+                    "conv_id": name,
+                    "title": "",
+                    "workspace": "",
+                    "is_active": lock_exists,
+                    "mtime": mtime,
+                    "size": size,
+                    "tr_path": tr_path,
+                })
+                if len(candidates) >= 10:
+                    break
         except OSError:
             pass
+
+    # Build top-5 summary tails for UI session switcher
+    for c in candidates[:5]:
+        tail = read_tail(c["tr_path"], c["size"])
+        if tail:
+            out["conversations"].append({
+                "conversation_id": c["conv_id"],
+                "title": c["title"],
+                "workspace": c["workspace"],
+                "is_active": c["is_active"],
+                "last_modified_ms": int(c["mtime"] * 1000),
+                "context_tail": tail,
+            })
+
+    best = None
+    # 1. Explicit conversation_id override
+    if req_conv and not req_conv.startswith(".") and "/" not in req_conv and "\\" not in req_conv:
+        for c in candidates:
+            if c["conv_id"] == req_conv:
+                best = c
+                break
+        if best is None and os.path.isdir(brain):
+            tr_path, mtime, size = find_transcript(brain, req_conv)
+            if tr_path:
+                best = {
+                    "conv_id": req_conv,
+                    "title": "",
+                    "workspace": "",
+                    "is_active": False,
+                    "mtime": mtime,
+                    "size": size,
+                    "tr_path": tr_path,
+                }
+
+    # 2. Match by normalized workspace path (exact -> prefix -> basename)
+    def score_match(c):
+        title_hit = 1 if (req_title and c["title"] and (req_title in c["title"].lower() or c["title"].lower() in req_title)) else 0
+        return (title_hit, 1 if c["is_active"] else 0, c["mtime"])
+
+    if best is None and norm_cwd and candidates:
+        exact = [c for c in candidates if c["workspace"] and c["workspace"] == norm_cwd]
+        if exact:
+            exact.sort(key=score_match, reverse=True)
+            best = exact[0]
+        if best is None:
+            pref = [
+                c for c in candidates
+                if c["workspace"] and (norm_cwd.startswith(c["workspace"] + "/") or c["workspace"].startswith(norm_cwd + "/"))
+            ]
+            if pref:
+                pref.sort(key=score_match, reverse=True)
+                best = pref[0]
+        if best is None and len(cwd_base) >= 4:
+            base_matches = [
+                c for c in candidates
+                if c["workspace"] and (os.path.basename(c["workspace"]) == cwd_base)
+            ]
+            if base_matches:
+                base_matches.sort(key=score_match, reverse=True)
+                best = base_matches[0]
+
+    # 3. Title hint match across all candidates
+    if best is None and req_title and candidates:
+        title_matches = [
+            c for c in candidates
+            if c["title"] and (req_title in c["title"].lower() or c["title"].lower() in req_title)
+        ]
+        if title_matches:
+            title_matches.sort(key=lambda c: (1 if c["is_active"] else 0, c["mtime"]), reverse=True)
+            best = title_matches[0]
+
+    # 4. Fallback to newest top-level conversation
+    if best is None and candidates:
+        best = candidates[0]
+
+    if best is not None:
+        tail = read_tail(best["tr_path"], best["size"])
+        if tail:
+            out["context_tail"] = tail
+            out["conversation_id"] = best["conv_id"]
+            out["title"] = best["title"] or None
+            out["workspace"] = best["workspace"] or None
+            out["last_modified_ms"] = int(best["mtime"] * 1000)
 
 if want_quota:
     agy = shutil.which("agy")
@@ -751,6 +928,7 @@ print(json.dumps(out))
 
 struct RawTelemetryFetch {
     context: Option<AgyContextSnapshot>,
+    conversations: Vec<AgyConversationSummary>,
     groups: Option<Vec<AgyUsageGroup>>,
     error: Option<String>,
 }
@@ -782,6 +960,36 @@ fn transcript_matches_cwd(tr_path: &Path, cwd_hint: &str) -> bool {
     false
 }
 
+fn is_subagent_transcript_file(tr_path: &Path) -> bool {
+    let Ok(mut f) = std::fs::File::open(tr_path) else {
+        return false;
+    };
+    let mut head_buf = vec![0u8; 2048];
+    let n = f.read(&mut head_buf).unwrap_or(0);
+    if n == 0 {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&head_buf[..n]);
+    let first = head.lines().next().unwrap_or("");
+    (first.contains("\"type\":\"SYSTEM_MESSAGE\"") || first.contains("\"type\": \"SYSTEM_MESSAGE\""))
+        && first.contains("sender=")
+}
+
+fn find_local_transcript(brain: &Path, conv_id: &str) -> Option<(std::time::SystemTime, PathBuf)> {
+    let logs = brain.join(conv_id).join(".system_generated").join("logs");
+    for fname in ["transcript.jsonl", "transcript_full.jsonl"] {
+        let tr = logs.join(fname);
+        if let Ok(meta) = std::fs::metadata(&tr) {
+            if meta.is_file() {
+                if let Ok(mtime) = meta.modified() {
+                    return Some((mtime, tr));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn fetch_local_context(
     cwd_hint: Option<&str>,
     conversation_id: Option<&str>,
@@ -797,17 +1005,8 @@ fn fetch_local_context(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\']))
     {
-        let tr = brain
-            .join(cid)
-            .join(".system_generated")
-            .join("logs")
-            .join("transcript.jsonl");
-        if let Ok(meta) = std::fs::metadata(&tr) {
-            if meta.is_file() {
-                if let Ok(mtime) = meta.modified() {
-                    chosen = Some((mtime, cid.to_string(), tr));
-                }
-            }
+        if let Some((mtime, tr)) = find_local_transcript(&brain, cid) {
+            chosen = Some((mtime, cid.to_string(), tr));
         }
     }
 
@@ -819,21 +1018,14 @@ fn fetch_local_context(
             if name.starts_with('.') {
                 continue;
             }
-            let tr = ent
-                .path()
-                .join(".system_generated")
-                .join("logs")
-                .join("transcript.jsonl");
-            if let Ok(meta) = std::fs::metadata(&tr) {
-                if meta.is_file() {
-                    if let Ok(mtime) = meta.modified() {
-                        candidates.push((mtime, name, tr));
-                    }
+            if let Some((mtime, tr)) = find_local_transcript(&brain, &name) {
+                if !is_subagent_transcript_file(&tr) {
+                    candidates.push((mtime, name, tr));
                 }
             }
         }
         candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
-        candidates.truncate(10);
+        candidates.truncate(15);
 
         if let Some(cwd) = cwd_hint.map(str::trim).filter(|s| !s.is_empty()) {
             chosen = candidates
@@ -899,6 +1091,7 @@ fn fetch_remote_telemetry(
     want_quota: bool,
     cwd_hint: Option<&str>,
     conversation_id: Option<&str>,
+    title_hint: Option<&str>,
 ) -> RawTelemetryFetch {
     let payload = serde_json::json!({
         "want_context": want_context,
@@ -906,6 +1099,7 @@ fn fetch_remote_telemetry(
         "tail_bytes": CONTEXT_TAIL_BYTES,
         "cwd": cwd_hint,
         "conversation_id": conversation_id,
+        "title": title_hint,
     })
     .to_string();
 
@@ -918,20 +1112,73 @@ fn fetch_remote_telemetry(
             let stdout = String::from_utf8_lossy(&output.stdout);
             match serde_json::from_str::<serde_json::Value>(stdout.trim()) {
                 Ok(val) => {
-                    let context =
-                        val.get("context_tail")
-                            .and_then(|v| v.as_str())
-                            .and_then(|tail| {
-                                let conv_id = val
-                                    .get("conversation_id")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("");
-                                let mtime = val
-                                    .get("last_modified_ms")
-                                    .and_then(|v| v.as_u64())
-                                    .unwrap_or(0);
-                                parse_context_from_jsonl_tail(tail, conv_id, mtime)
-                            });
+                    let context = val
+                        .get("context_tail")
+                        .and_then(|v| v.as_str())
+                        .and_then(|tail| {
+                            let conv_id = val
+                                .get("conversation_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let mtime = val
+                                .get("last_modified_ms")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0);
+                            let mut snap = parse_context_from_jsonl_tail(tail, conv_id, mtime)?;
+                            snap.title = val
+                                .get("title")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string);
+                            snap.workspace = val
+                                .get("workspace")
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string);
+                            Some(snap)
+                        });
+                    let mut conversations = Vec::new();
+                    if let Some(items) = val.get("conversations").and_then(|v| v.as_array()) {
+                        for item in items {
+                            let conv_id = item
+                                .get("conversation_id")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let Some(tail) = item.get("context_tail").and_then(|v| v.as_str())
+                            else {
+                                continue;
+                            };
+                            let mtime = item
+                                .get("last_modified_ms")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0);
+                            if let Some(snap) = parse_context_from_jsonl_tail(tail, conv_id, mtime)
+                            {
+                                conversations.push(AgyConversationSummary {
+                                    conversation_id: conv_id.to_string(),
+                                    title: item
+                                        .get("title")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    workspace: item
+                                        .get("workspace")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    model: snap.model,
+                                    percent: snap.percent,
+                                    remaining_percent: snap.remaining_percent,
+                                    used_tokens: snap.used_tokens,
+                                    max_tokens: snap.max_tokens,
+                                    is_thinking: snap.is_thinking,
+                                    is_active: item
+                                        .get("is_active")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false),
+                                    last_modified_ms: mtime,
+                                });
+                            }
+                        }
+                    }
                     let groups = val.get("groups").and_then(|v| {
                         if v.is_null() {
                             None
@@ -945,12 +1192,14 @@ fn fetch_remote_telemetry(
                         .map(str::to_string);
                     RawTelemetryFetch {
                         context,
+                        conversations,
                         groups,
                         error,
                     }
                 }
                 Err(e) => RawTelemetryFetch {
                     context: None,
+                    conversations: Vec::new(),
                     groups: None,
                     error: Some(format!("Invalid telemetry JSON: {}", e)),
                 },
@@ -960,6 +1209,7 @@ fn fetch_remote_telemetry(
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
             RawTelemetryFetch {
                 context: None,
+                conversations: Vec::new(),
                 groups: None,
                 error: Some(if stderr.is_empty() {
                     format!("SSH exited with {}", output.status)
@@ -970,6 +1220,7 @@ fn fetch_remote_telemetry(
         }
         Err(e) => RawTelemetryFetch {
             context: None,
+            conversations: Vec::new(),
             groups: None,
             error: Some(e),
         },
@@ -1000,6 +1251,7 @@ async fn load_cached_telemetry(
     requested_server_id: Option<&str>,
     cwd_hint: Option<&str>,
     conversation_id: Option<&str>,
+    title_hint: Option<&str>,
     want_context: bool,
     want_quota: bool,
     force: bool,
@@ -1010,7 +1262,8 @@ async fn load_cached_telemetry(
         .filter(|s| !s.is_empty())
         .or_else(|| cwd_hint.map(str::trim).filter(|s| !s.is_empty()))
         .unwrap_or("*");
-    let ctx_cache_key = format!("{}::{}", server_key, ctx_scope);
+    let title_scope = title_hint.map(str::trim).unwrap_or("");
+    let ctx_cache_key = format!("{}::{}::{}", server_key, ctx_scope, title_scope);
 
     let ctx_snapshot = context_cache()
         .lock()
@@ -1043,6 +1296,7 @@ async fn load_cached_telemetry(
             ok: true,
             server_id: Some(server_key),
             context: ctx_snapshot.context,
+            conversations: ctx_snapshot.conversations,
             groups: quota_snapshot.groups,
             cached_context: true,
             cached_quota: true,
@@ -1052,6 +1306,7 @@ async fn load_cached_telemetry(
 
     let cwd_owned = cwd_hint.map(str::to_string);
     let conv_owned = conversation_id.map(str::to_string);
+    let title_owned = title_hint.map(str::to_string);
     let fetched = tokio::task::spawn_blocking(move || match target_server {
         Some(srv) => fetch_remote_telemetry(
             &srv,
@@ -1059,6 +1314,7 @@ async fn load_cached_telemetry(
             need_quota,
             cwd_owned.as_deref(),
             conv_owned.as_deref(),
+            title_owned.as_deref(),
         ),
         None => {
             let context = if need_context {
@@ -1076,6 +1332,7 @@ async fn load_cached_telemetry(
             };
             RawTelemetryFetch {
                 context,
+                conversations: Vec::new(),
                 groups,
                 error,
             }
@@ -1084,12 +1341,13 @@ async fn load_cached_telemetry(
     .await
     .unwrap_or_else(|e| RawTelemetryFetch {
         context: None,
+        conversations: Vec::new(),
         groups: None,
         error: Some(format!("Telemetry task failed: {}", e)),
     });
 
     let now = Instant::now();
-    let final_context = {
+    let (final_context, final_conversations) = {
         let mut cache = context_cache().lock();
         let entry = cache.entry(ctx_cache_key).or_default();
         if need_context {
@@ -1097,8 +1355,11 @@ async fn load_cached_telemetry(
             if fetched.context.is_some() {
                 entry.context = fetched.context;
             }
+            if !fetched.conversations.is_empty() {
+                entry.conversations = fetched.conversations;
+            }
         }
-        entry.context.clone()
+        (entry.context.clone(), entry.conversations.clone())
     };
     let final_groups = {
         let mut cache = quota_cache().lock();
@@ -1116,6 +1377,7 @@ async fn load_cached_telemetry(
         ok: fetched.error.is_none() || final_context.is_some() || !final_groups.is_empty(),
         server_id: Some(server_key),
         context: final_context,
+        conversations: final_conversations,
         groups: final_groups,
         cached_context: !need_context,
         cached_quota: !need_quota,
@@ -1123,7 +1385,7 @@ async fn load_cached_telemetry(
     }
 }
 
-/// GET /api/agy/telemetry?server_id=...&cwd=...&conversation_id=...&include_quota=true|false&force=false
+/// GET /api/agy/telemetry?server_id=...&cwd=...&conversation_id=...&title=...&include_quota=true|false&force=false
 /// Combined, server-cached AGY context (per-pane) + 5h/weekly quota (per-server) telemetry.
 pub async fn fetch_agy_telemetry_handler(
     Query(params): Query<HashMap<String, String>>,
@@ -1132,6 +1394,7 @@ pub async fn fetch_agy_telemetry_handler(
     let requested = params.get("server_id").map(String::as_str);
     let cwd = params.get("cwd").map(String::as_str);
     let conversation_id = params.get("conversation_id").map(String::as_str);
+    let title = params.get("title").map(String::as_str);
     let include_quota = params
         .get("include_quota")
         .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
@@ -1145,6 +1408,7 @@ pub async fn fetch_agy_telemetry_handler(
             requested,
             cwd,
             conversation_id,
+            title,
             true,
             include_quota,
             force,
@@ -1163,7 +1427,7 @@ pub async fn fetch_agy_usage_handler(
     let force = params
         .get("force")
         .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
-    let tel = load_cached_telemetry(&state, requested, None, None, false, true, force).await;
+    let tel = load_cached_telemetry(&state, requested, None, None, None, false, true, force).await;
     Json(AgyUsageResponse {
         ok: tel.ok && !tel.groups.is_empty(),
         groups: tel.groups,

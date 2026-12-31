@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { useI18n } from '../../i18n';
-import { useAgyTelemetry } from '../../hooks/useAgyTelemetry';
+import { useI18n } from '../i18n';
+import { useAgyTelemetry } from '../hooks/useAgyTelemetry';
 import {
   bucketRemainingPercent,
   findQuotaBucket,
@@ -11,13 +11,16 @@ import {
   MeterTone,
   selectActiveQuotaGroup,
   shortGroupLabel,
-} from '../../utils/agyTelemetryFormat';
+} from '../utils/agyTelemetryFormat';
 
-interface TerminalQuotaBarProps {
+interface TopBarQuotaPillProps {
   serverId?: string | null;
   cwd?: string | null;
+  title?: string | null;
+  conversationId?: string | null;
+  fallbackQuotaServerId?: string | null;
   enabled: boolean;
-  isActive: boolean;
+  onSelectConversation?: (conversationId: string | null) => void;
 }
 
 function toneFillClass(tone: MeterTone): string {
@@ -44,24 +47,36 @@ function toneTextClass(tone: MeterTone): string {
   }
 }
 
-export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
+function shortWorkspaceName(path: string): string {
+  const clean = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!clean) return '';
+  const parts = clean.split('/');
+  return parts[parts.length - 1] || clean;
+}
+
+export const TopBarQuotaPill: React.FC<TopBarQuotaPillProps> = ({
   serverId,
   cwd,
+  title,
+  conversationId,
+  fallbackQuotaServerId,
   enabled,
-  isActive,
+  onSelectConversation,
 }) => {
   const { t, language } = useI18n();
-  const { context, groups, isRefreshing, refreshIfStaleOnHover, forceRefresh } =
-    useAgyTelemetry(serverId, enabled, cwd);
+  const { context, conversations, groups, isRefreshing, refreshIfStaleOnHover, forceRefresh } =
+    useAgyTelemetry(serverId, enabled, cwd, {
+      conversationId,
+      title,
+      fallbackQuotaServerId,
+    });
 
   const [isHovered, setIsHovered] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Refresh relative reset countdown once a minute only while popover is open.
   useEffect(() => {
     if (!isHovered) return;
-    setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 60_000);
     return () => clearInterval(id);
   }, [isHovered]);
@@ -78,27 +93,29 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
 
   const activeGroup = selectActiveQuotaGroup(groups, context?.model);
   const bucket5h = findQuotaBucket(activeGroup, '5h');
+  const bucket7d = findQuotaBucket(activeGroup, 'weekly');
   const pct5h = bucketRemainingPercent(bucket5h);
-  const reset5h = formatShortReset(bucket5h?.reset_time, nowMs, language);
+  const pct7d = bucketRemainingPercent(bucket7d);
 
   const ctxPct = context ? context.remaining_percent : null;
   const ctxTone = getMeterTone(ctxPct);
   const quota5hTone = getMeterTone(pct5h);
+  const quota7dTone = getMeterTone(pct7d);
 
   const handleMouseEnter = () => {
     if (closeTimerRef.current) {
       clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
-    setIsHovered(true);
     setNowMs(Date.now());
+    setIsHovered(true);
     refreshIfStaleOnHover();
   };
 
   const handleMouseLeave = () => {
     closeTimerRef.current = setTimeout(() => {
       setIsHovered(false);
-    }, 120);
+    }, 140);
   };
 
   return (
@@ -106,32 +123,24 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className={`relative h-6 px-3 flex items-center justify-between gap-3 select-none border-t font-mono text-[10px] tabular-nums transition-colors duration-150 ${
-        isActive
-          ? 'bg-veron-cardHeader/70 border-veron-borderSubtle text-veron-muted'
-          : 'bg-veron-cardHeader/35 border-veron-borderSubtle/70 text-veron-faint'
-      }`}
+      className="relative flex items-center select-none"
     >
-      {/* Inline slim scales */}
-      <div className="flex items-center gap-3 min-w-0">
+      {/* Inline 3-bar pill: CTX | 5h | 7d */}
+      <div className="h-7 px-2.5 rounded-lg bg-veron-control/60 hover:bg-veron-control border border-veron-borderSubtle flex items-center gap-2.5 font-mono text-[10px] tabular-nums transition-colors duration-150">
         {context && ctxPct !== null && (
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="uppercase tracking-wider text-[9px] text-veron-faint shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="uppercase tracking-wider text-[9px] text-veron-faint">
               {t.terminal.quotaContextShort}
             </span>
-            <div className="w-20 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
+            <div className="w-11 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(ctxTone)}`}
                 style={{ width: `${Math.max(2, ctxPct)}%` }}
               />
             </div>
-            <span className={`font-medium shrink-0 ${toneTextClass(ctxTone)}`}>
-              {ctxPct}%
-            </span>
-            <span className="text-veron-faint truncate hidden sm:inline">
-              · {formatCompactTokens(context.remaining_tokens)}
-            </span>
+            <span className={`font-medium ${toneTextClass(ctxTone)}`}>{ctxPct}%</span>
             {context.is_thinking && (
               <span
                 className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse shrink-0"
@@ -142,54 +151,54 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
         )}
 
         {pct5h !== null && (
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {context && <span className="text-veron-borderStrong">|</span>}
-            <span className="text-[9px] text-veron-faint shrink-0">
-              {t.terminal.quota5hShort}
-            </span>
-            <div className="w-14 h-1.5 rounded-full bg-veron-control overflow-hidden shrink-0">
+            <span className="text-[9px] text-veron-faint">{t.terminal.quota5hShort}</span>
+            <div className="w-10 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
               <div
                 className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(quota5hTone)}`}
                 style={{ width: `${Math.max(2, pct5h)}%` }}
               />
             </div>
-            <span className={`font-medium shrink-0 ${toneTextClass(quota5hTone)}`}>
-              {pct5h}%
-            </span>
-            {reset5h && (
-              <span className="text-veron-faint shrink-0 hidden md:inline">
-                · {reset5h}
-              </span>
-            )}
+            <span className={`font-medium ${toneTextClass(quota5hTone)}`}>{pct5h}%</span>
+          </div>
+        )}
+
+        {pct7d !== null && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {(context || pct5h !== null) && <span className="text-veron-borderStrong">|</span>}
+            <span className="text-[9px] text-veron-faint">{t.terminal.quota7dShort}</span>
+            <div className="w-10 h-1.5 rounded-full bg-veron-bg overflow-hidden shrink-0">
+              <div
+                className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(quota7dTone)}`}
+                style={{ width: `${Math.max(2, pct7d)}%` }}
+              />
+            </div>
+            <span className={`font-medium ${toneTextClass(quota7dTone)}`}>{pct7d}%</span>
           </div>
         )}
       </div>
 
-      {/* Subtle hint for weekly limits on hover */}
-      <div className="flex items-center gap-1.5 text-[9px] text-veron-faint shrink-0">
-        {groups.length > 0 && (
-          <span className="opacity-70 hover:opacity-100 transition-opacity">
-            {t.terminal.quotaWeeklyHint}
-          </span>
-        )}
-      </div>
-
-      {/* Hover Popover: full context + 5h & Weekly (7d) breakdown */}
+      {/* Hover Popover: detailed context + session switcher + 5h & 7d breakdown */}
       {isHovered && (
         <div
           role="tooltip"
-          className="absolute bottom-full left-2 mb-1.5 z-40 w-68 rounded-xl bg-veron-elevated border border-veron-border shadow-pop p-3 text-[11px] font-sans text-veron-text animate-fade-in"
+          className="absolute top-full right-0 mt-1.5 z-50 w-76 rounded-xl bg-veron-elevated border border-veron-border shadow-pop p-3 text-[11px] font-sans text-veron-text animate-fade-in"
         >
           <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-veron-borderSubtle">
             <div className="min-w-0">
               <div className="text-[11px] font-semibold text-veron-text truncate">
                 {t.terminal.quotaPopoverTitle}
               </div>
-              {context?.model && (
-                <div className="text-[10px] font-mono text-veron-faint truncate">
-                  {context.model}
-                </div>
-              )}
+              <div className="flex items-center gap-1.5 text-[10px] font-mono text-veron-faint truncate">
+                {context?.model && <span className="truncate">{context.model}</span>}
+                {context?.title && (
+                  <>
+                    {context.model && <span>·</span>}
+                    <span className="truncate text-veron-muted">{context.title}</span>
+                  </>
+                )}
+              </div>
             </div>
             <button
               type="button"
@@ -210,18 +219,71 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
                   {formatCompactTokens(context.max_tokens)}
                 </span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-veron-control overflow-hidden">
+              <div className="w-full h-1.5 rounded-full bg-veron-control overflow-hidden mb-1">
                 <div
                   className={`h-full rounded-full transition-[width] duration-300 ease-apple ${toneFillClass(ctxTone)}`}
                   style={{ width: `${Math.max(2, ctxPct)}%` }}
                 />
               </div>
+              <div className="flex items-center justify-between text-[9px] font-mono text-veron-faint">
+                <span>in {formatCompactTokens(context.input_tokens)}</span>
+                <span>cache {formatCompactTokens(context.cache_read_tokens)}</span>
+                <span>out {formatCompactTokens(context.output_tokens)}</span>
+              </div>
+            </div>
+          )}
+
+          {conversations.length > 1 && onSelectConversation && (
+            <div className="mb-2.5 pt-2 border-t border-veron-borderSubtle">
+              <div className="flex items-center justify-between text-[10px] font-medium text-veron-muted mb-1">
+                <span>{t.terminal.quotaSessionsLabel}</span>
+                {conversationId && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectConversation(null)}
+                    className="text-[9px] text-accent hover:underline cursor-pointer"
+                  >
+                    {t.terminal.quotaAutoBind}
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1 max-h-32 overflow-y-auto custom-scrollbar">
+                {conversations.map((conv) => {
+                  const isCurrent = conv.conversation_id === context?.conversation_id;
+                  const convTone = getMeterTone(conv.remaining_percent);
+                  const wsLabel = shortWorkspaceName(conv.workspace);
+                  const displayTitle = conv.title || wsLabel || conv.conversation_id.slice(0, 8);
+                  return (
+                    <button
+                      key={conv.conversation_id}
+                      type="button"
+                      onClick={() => onSelectConversation(conv.conversation_id)}
+                      className={`w-full px-2 py-1 rounded-lg flex items-center justify-between gap-2 text-left text-[10px] transition-colors cursor-pointer ${
+                        isCurrent
+                          ? 'bg-accent/15 border border-accent/35 text-veron-text'
+                          : 'hover:bg-veron-control text-veron-muted hover:text-veron-text border border-transparent'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            conv.is_thinking || conv.is_active ? 'bg-accent' : 'bg-veron-faint'
+                          }`}
+                        />
+                        <span className="truncate">{displayTitle}</span>
+                      </span>
+                      <span className={`font-mono tabular-nums shrink-0 ${toneTextClass(convTone)}`}>
+                        {conv.remaining_percent}%
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {groups.length > 0 && (
-            <div className="space-y-2.5">
-              {/* 5-hour limits */}
+            <div className="space-y-2.5 pt-2 border-t border-veron-borderSubtle">
               <div>
                 <div className="text-[10px] font-medium text-veron-muted mb-1">
                   {t.terminal.quota5hLabel}
@@ -261,7 +323,6 @@ export const TerminalQuotaBar: React.FC<TerminalQuotaBarProps> = ({
                 </div>
               </div>
 
-              {/* Weekly (7d) limits */}
               <div className="pt-2 border-t border-veron-borderSubtle">
                 <div className="text-[10px] font-medium text-veron-muted mb-1">
                   {t.terminal.quotaWeeklyLabel}

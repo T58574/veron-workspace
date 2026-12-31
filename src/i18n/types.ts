@@ -98,11 +98,13 @@ export interface Translations {
     dismissRestored: string;
     quotaContextShort: string;
     quota5hShort: string;
-    quotaWeeklyHint: string;
+    quota7dShort: string;
     quotaPopoverTitle: string;
     quotaContextLabel: string;
     quota5hLabel: string;
     quotaWeeklyLabel: string;
+    quotaSessionsLabel: string;
+    quotaAutoBind: string;
     quotaRefresh: string;
   };
   transfer: {

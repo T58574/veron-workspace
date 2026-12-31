@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AgyContextSnapshot,
+  AgyConversationSummary,
   AgyUsageGroup,
   fetchAgyTelemetry,
+  fetchAgyUsage,
 } from '../services/api';
 
 export interface AgyTelemetryState {
   context: AgyContextSnapshot | null;
+  conversations: AgyConversationSummary[];
   groups: AgyUsageGroup[];
   isRefreshing: boolean;
   lastQuotaFetchMs: number;
@@ -21,6 +24,9 @@ const MANUAL_COOLDOWN_MS = 5_000;
 interface StoreEntry {
   serverId: string;
   cwd?: string;
+  conversationId?: string;
+  title?: string;
+  fallbackQuotaServerId?: string;
   state: AgyTelemetryState;
   listeners: Set<() => void>;
   inFlight: boolean;
@@ -34,6 +40,7 @@ const stores = new Map<string, StoreEntry>();
 function defaultState(): AgyTelemetryState {
   return {
     context: null,
+    conversations: [],
     groups: [],
     isRefreshing: false,
     lastQuotaFetchMs: 0,
@@ -41,12 +48,22 @@ function defaultState(): AgyTelemetryState {
   };
 }
 
-function getOrCreateStore(key: string, serverId: string, cwd?: string): StoreEntry {
+function getOrCreateStore(
+  key: string,
+  serverId: string,
+  cwd?: string,
+  conversationId?: string,
+  title?: string,
+  fallbackQuotaServerId?: string
+): StoreEntry {
   let entry = stores.get(key);
   if (!entry) {
     entry = {
       serverId,
       cwd,
+      conversationId,
+      title,
+      fallbackQuotaServerId,
       state: defaultState(),
       listeners: new Set(),
       inFlight: false,
@@ -57,6 +74,9 @@ function getOrCreateStore(key: string, serverId: string, cwd?: string): StoreEnt
     stores.set(key, entry);
   } else {
     entry.cwd = cwd;
+    entry.conversationId = conversationId;
+    entry.title = title;
+    entry.fallbackQuotaServerId = fallbackQuotaServerId;
   }
   return entry;
 }
@@ -91,14 +111,41 @@ async function pollStore(
     const res = await fetchAgyTelemetry({
       serverId: entry.serverId,
       cwd: entry.cwd,
+      conversationId: entry.conversationId,
+      title: entry.title,
       includeQuota: wantQuota,
       force: Boolean(options.force),
     });
 
+    let nextGroups =
+      Array.isArray(res.groups) && res.groups.length > 0 ? res.groups : entry.state.groups;
+
+    // If local session has no quota groups, fall back to the first configured remote server.
+    if (
+      wantQuota &&
+      nextGroups.length === 0 &&
+      entry.serverId === 'local' &&
+      entry.fallbackQuotaServerId &&
+      entry.fallbackQuotaServerId !== 'local'
+    ) {
+      try {
+        const remoteUsage = await fetchAgyUsage(entry.fallbackQuotaServerId, Boolean(options.force));
+        if (Array.isArray(remoteUsage.groups) && remoteUsage.groups.length > 0) {
+          nextGroups = remoteUsage.groups;
+        }
+      } catch {
+        // Keep previous groups if fallback fails.
+      }
+    }
+
     const ts = Date.now();
     entry.state = {
       context: res.context ?? entry.state.context,
-      groups: Array.isArray(res.groups) && res.groups.length > 0 ? res.groups : entry.state.groups,
+      conversations:
+        Array.isArray(res.conversations) && res.conversations.length > 0
+          ? res.conversations
+          : entry.state.conversations,
+      groups: nextGroups,
       isRefreshing: false,
       lastContextFetchMs: ts,
       lastQuotaFetchMs: wantQuota ? ts : entry.state.lastQuotaFetchMs,
@@ -119,7 +166,7 @@ function ensurePollingStarted(key: string, entry: StoreEntry) {
     entry.initialTimer = setTimeout(() => {
       entry.initialTimer = null;
       void pollStore(key, { includeQuota: entry.state.lastQuotaFetchMs === 0 });
-    }, 1500);
+    }, 800);
   }
 
   entry.timer = setInterval(() => {
@@ -155,29 +202,43 @@ function stopPollingIfUnused(entry: StoreEntry) {
     document.removeEventListener('visibilitychange', entry.visibilityListener);
     entry.visibilityListener = null;
   }
-  // Keep cached state in `stores` so switching tabs or workspaces doesn't re-fetch immediately.
+}
+
+export interface UseAgyTelemetryOptions {
+  conversationId?: string | null;
+  title?: string | null;
+  fallbackQuotaServerId?: string | null;
 }
 
 /**
- * Shared, deduplicated AGY context + 5h/weekly quota telemetry hook.
- * Multiple terminal panes connected to the same server share one polling loop
- * and one backend TTL cache.
+ * Shared, deduplicated AGY context + 5h/7d quota telemetry hook.
  */
 export function useAgyTelemetry(
   serverId: string | null | undefined,
   enabled: boolean,
-  cwd?: string | null
+  cwd?: string | null,
+  options?: UseAgyTelemetryOptions
 ) {
   const srvKey = serverId?.trim() || 'local';
   const normalizedCwd = cwd?.trim() || undefined;
-  const key = normalizedCwd ? `${srvKey}::${normalizedCwd}` : srvKey;
+  const convId = options?.conversationId?.trim() || undefined;
+  const titleHint = options?.title?.trim() || undefined;
+  const fallbackQuotaServerId = options?.fallbackQuotaServerId?.trim() || undefined;
+  const key = `${srvKey}::${convId || normalizedCwd || '*'}::${titleHint || ''}`;
   const [snapshot, setSnapshot] = useState<AgyTelemetryState>(() =>
     stores.get(key)?.state ?? defaultState()
   );
 
   useEffect(() => {
     if (!enabled) return;
-    const entry = getOrCreateStore(key, srvKey, normalizedCwd);
+    const entry = getOrCreateStore(
+      key,
+      srvKey,
+      normalizedCwd,
+      convId,
+      titleHint,
+      fallbackQuotaServerId
+    );
     const sync = () => setSnapshot(entry.state);
     entry.listeners.add(sync);
     sync();
@@ -187,7 +248,7 @@ export function useAgyTelemetry(
       entry.listeners.delete(sync);
       stopPollingIfUnused(entry);
     };
-  }, [key, srvKey, normalizedCwd, enabled]);
+  }, [key, srvKey, normalizedCwd, convId, titleHint, fallbackQuotaServerId, enabled]);
 
   const refreshIfStaleOnHover = useCallback(() => {
     if (!enabled) return;

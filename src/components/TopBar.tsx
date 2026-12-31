@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { ArrowLeft, FolderSync, Server } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { ServerDropdown } from './ServerDropdown';
+import { TopBarQuotaPill } from './TopBarQuotaPill';
 import { VeronWordmark } from './VeronWordmark';
 import { WindowControls, WindowDragArea } from './ui/WindowControls';
+import { SessionInfo } from '../types';
 
 interface TopBarProps {
   onOpenFileTransfer?: () => void;
@@ -15,6 +17,12 @@ interface TopBarProps {
   isServerDropdownOpen?: boolean;
   onToggleServerDropdown?: () => void;
   onCloseServerDropdown?: () => void;
+  activeSession?: SessionInfo;
+  activeSessionCwd?: string;
+  pinnedConversationId?: string | null;
+  onSelectConversation?: (conversationId: string | null) => void;
+  fallbackQuotaServerId?: string | null;
+  isAntigravityWorkspace?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -27,6 +35,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   isServerDropdownOpen: controlledIsServerDropdownOpen,
   onToggleServerDropdown,
   onCloseServerDropdown,
+  activeSession,
+  activeSessionCwd,
+  pinnedConversationId,
+  onSelectConversation,
+  fallbackQuotaServerId,
+  isAntigravityWorkspace = false,
 }) => {
   const { t } = useI18n();
   const [localIsServerDropdownOpen, setLocalIsServerDropdownOpen] = useState(false);
@@ -75,8 +89,26 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Native frameless window drag region */}
       <WindowDragArea />
 
-      {/* Right: Essential Tools + Window Controls */}
+      {/* Right: AGY Telemetry Pill + Essential Tools + Window Controls */}
       <div className="flex items-center gap-1.5">
+        {!isSettingsView && (
+          <TopBarQuotaPill
+            serverId={activeSession?.server_id ?? null}
+            cwd={activeSessionCwd ?? activeSession?.cwd ?? null}
+            title={activeSession?.name ?? null}
+            conversationId={pinnedConversationId ?? null}
+            fallbackQuotaServerId={fallbackQuotaServerId ?? null}
+            enabled={Boolean(
+              activeSession?.server_id ||
+                fallbackQuotaServerId ||
+                isAntigravityWorkspace ||
+                (activeSession?.active_process &&
+                  /agy|antigravity|gemini|claude|codex/i.test(activeSession.active_process))
+            )}
+            onSelectConversation={onSelectConversation}
+          />
+        )}
+
         {onOpenFileTransfer && (
           <button
             type="button"

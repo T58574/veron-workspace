@@ -57,6 +57,20 @@ export interface AgyUsageGroup {
   buckets: AgyUsageBucket[];
 }
 
+export interface AgyConversationSummary {
+  conversation_id: string;
+  title: string;
+  workspace: string;
+  model?: string | null;
+  percent: number;
+  remaining_percent: number;
+  used_tokens: number;
+  max_tokens: number;
+  is_thinking: boolean;
+  is_active: boolean;
+  last_modified_ms: number;
+}
+
 export interface AgyContextSnapshot {
   used_tokens: number;
   remaining_tokens: number;
@@ -69,6 +83,8 @@ export interface AgyContextSnapshot {
   model?: string | null;
   is_thinking: boolean;
   conversation_id: string;
+  title?: string | null;
+  workspace?: string | null;
   last_modified_ms: number;
 }
 
@@ -84,6 +100,7 @@ export interface AgyTelemetryResponse {
   ok: boolean;
   server_id?: string | null;
   context?: AgyContextSnapshot | null;
+  conversations?: AgyConversationSummary[];
   groups: AgyUsageGroup[];
   cached_context: boolean;
   cached_quota: boolean;
@@ -94,6 +111,7 @@ export async function fetchAgyTelemetry(options: {
   serverId?: string | null;
   cwd?: string | null;
   conversationId?: string | null;
+  title?: string | null;
   includeQuota?: boolean;
   force?: boolean;
 } = {}): Promise<AgyTelemetryResponse> {
@@ -101,6 +119,7 @@ export async function fetchAgyTelemetry(options: {
   if (options.serverId) params.set('server_id', options.serverId);
   if (options.cwd) params.set('cwd', options.cwd);
   if (options.conversationId) params.set('conversation_id', options.conversationId);
+  if (options.title) params.set('title', options.title);
   if (options.includeQuota) params.set('include_quota', 'true');
   if (options.force) params.set('force', 'true');
   const qs = params.toString();

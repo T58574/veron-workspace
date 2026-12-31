@@ -13,6 +13,7 @@ import { GridLayout } from './components/GridLayout';
 import { useThemeSettings } from './hooks/useThemeSettings';
 import { usePaneDragDrop } from './hooks/usePaneDragDrop';
 import { useWorkspaceSessions } from './hooks/useWorkspaceSessions';
+import { useServers } from './hooks/useServers';
 
 /** A pane of the grid: the session it shows and the slot it occupies. */
 interface PaneEntry {
@@ -34,6 +35,9 @@ export const App: React.FC = () => {
   const [isServerDropdownOpen, setIsServerDropdownOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [isMobile, setIsMobile] = useState<boolean>(window.innerWidth < 768);
+  const [sessionCwds, setSessionCwds] = useState<Record<string, string>>({});
+  const [sessionConvOverrides, setSessionConvOverrides] = useState<Record<string, string>>({});
+  const servers = useServers();
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Last (workspace, session) pair pushed to the backend. Focusing a pane
   // fires on every mouse press, and without this guard each press produced
@@ -162,6 +166,31 @@ export const App: React.FC = () => {
     );
   }
 
+  const handleSessionCwdChange = useCallback((sessionId: string, cwd: string) => {
+    setSessionCwds((prev) => (prev[sessionId] === cwd ? prev : { ...prev, [sessionId]: cwd }));
+  }, []);
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId);
+  const activeSessionCwd = activeSession
+    ? sessionCwds[activeSession.id] || activeSession.cwd
+    : undefined;
+  const pinnedConversationId = activeSession ? sessionConvOverrides[activeSession.id] || null : null;
+  const handleSelectConversation = useCallback(
+    (conversationId: string | null) => {
+      if (!activeSessionId) return;
+      setSessionConvOverrides((prev) => {
+        if (!conversationId) {
+          if (!(activeSessionId in prev)) return prev;
+          const next = { ...prev };
+          delete next[activeSessionId];
+          return next;
+        }
+        return { ...prev, [activeSessionId]: conversationId };
+      });
+    },
+    [activeSessionId]
+  );
+
   const renderPane = (pane: PaneEntry) => {
     const s = pane.session;
     const idx = pane.slot;
@@ -204,6 +233,7 @@ export const App: React.FC = () => {
           }}
           onStatusChange={handleSessionStatusChange}
           onActiveProcessChange={handleSessionActiveProcessChange}
+          onCwdChange={handleSessionCwdChange}
           activeTheme={activeTheme}
           onToast={showToast}
           capturePathFormat={capturePathFormat}
@@ -251,6 +281,12 @@ export const App: React.FC = () => {
           activeWorkspaceId={activeWsId}
           isSettingsView={false}
           onBackToTerminal={() => setActiveView('terminals')}
+          activeSession={activeSession}
+          activeSessionCwd={activeSessionCwd}
+          pinnedConversationId={pinnedConversationId}
+          onSelectConversation={handleSelectConversation}
+          fallbackQuotaServerId={servers[0]?.id ?? null}
+          isAntigravityWorkspace={isAntigravityWorkspace}
         />
 
         <UpdateBanner onToast={showToast} />
