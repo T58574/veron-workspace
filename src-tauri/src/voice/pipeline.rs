@@ -21,8 +21,49 @@ use std::time::{Duration, Instant};
 const MAX_DICTATION_SECS: u64 = 120;
 const OVERLAY_DELAY_MS: u64 = 180;
 const OVERLAY_THROTTLE_MS: u64 = 80;
-const OVERLAY_PREVIEW_MAX_CHARS: usize = 120;
+const OVERLAY_PREVIEW_MAX_CHARS: usize = 220;
 const DEVICES_CACHE_TTL_SECS: u64 = 10;
+
+fn compute_rms_level(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mean_sq = samples.iter().map(|&s| s * s).sum::<f32>() / samples.len() as f32;
+    // Map typical speech RMS (~0.01..0.18) smoothly into 0.0..1.0.
+    ((mean_sq.sqrt() - 0.006).max(0.0) / 0.14).clamp(0.0, 1.0)
+}
+
+fn split_preview_tail(committed: &str, open: &str) -> (String, String) {
+    let c_trim = committed.trim();
+    let o_trim = open.trim();
+    let c_len = c_trim.chars().count();
+    let o_len = o_trim.chars().count();
+    let total = c_len + o_len + usize::from(!c_trim.is_empty() && !o_trim.is_empty());
+    if total <= OVERLAY_PREVIEW_MAX_CHARS {
+        return (c_trim.to_string(), o_trim.to_string());
+    }
+    if o_len >= OVERLAY_PREVIEW_MAX_CHARS {
+        let tail: String = o_trim
+            .chars()
+            .rev()
+            .take(OVERLAY_PREVIEW_MAX_CHARS)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        return (String::new(), tail);
+    }
+    let keep_c = OVERLAY_PREVIEW_MAX_CHARS.saturating_sub(o_len + 1);
+    let c_tail: String = c_trim
+        .chars()
+        .rev()
+        .take(keep_c)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    (c_tail, o_trim.to_string())
+}
 
 /// Resolves the allowed TinyASR language subset from a user setting string
 /// (comma-separated codes like `"ru,en"`, `"ru"`, or `"auto"`). Falls back to
@@ -54,27 +95,6 @@ pub fn resolve_session_langs<'a>(setting: &str, pack_langs: &[&'a str]) -> Vec<&
     } else {
         filtered
     }
-}
-
-fn format_preview_tail(committed: &str, open: &str) -> String {
-    let combined = format!("{committed}{open}");
-    let trimmed = combined.trim();
-    if trimmed.is_empty() {
-        return "Listening...".to_string();
-    }
-    let char_count = trimmed.chars().count();
-    if char_count <= OVERLAY_PREVIEW_MAX_CHARS {
-        return trimmed.to_string();
-    }
-    let tail: String = trimmed
-        .chars()
-        .rev()
-        .take(OVERLAY_PREVIEW_MAX_CHARS)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    tail
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -336,6 +356,7 @@ impl VoiceManager {
         let mut open_partial = String::new();
         let mut menu_mask_alt = false;
         let mut overlay_dirty = false;
+        let mut current_level = 0.0f32;
 
         let apply_events = |events: Vec<tinyasr::Event>,
                             committed: &mut String,
@@ -403,8 +424,13 @@ impl VoiceManager {
                 let should_refresh = overlay_dirty
                     && last_overlay_update.elapsed() >= Duration::from_millis(OVERLAY_THROTTLE_MS);
                 if should_show_now || should_refresh {
-                    let preview = format_preview_tail(&committed_text, &open_partial);
-                    crate::control::overlay::pulse_voice(15_000, Some(&preview));
+                    let (c_tail, o_tail) = split_preview_tail(&committed_text, &open_partial);
+                    crate::control::overlay::pulse_voice_preview(
+                        15_000,
+                        &c_tail,
+                        &o_tail,
+                        Some(current_level),
+                    );
                     overlay_shown = true;
                     overlay_dirty = false;
                     last_overlay_update = Instant::now();
@@ -413,6 +439,10 @@ impl VoiceManager {
 
             match audio_rx.recv_timeout(Duration::from_millis(40)) {
                 Ok(chunk) => {
+                    current_level = compute_rms_level(&chunk);
+                    if overlay_shown {
+                        crate::control::overlay::set_voice_level(current_level);
+                    }
                     let events = session.push(&chunk);
                     apply_events(
                         events,
@@ -492,12 +522,18 @@ mod tests {
     }
 
     #[test]
-    fn formats_preview_tail_for_overlay() {
-        assert_eq!(format_preview_tail("", "  "), "Listening...");
-        assert_eq!(format_preview_tail("hello ", "world"), "hello world");
+    fn splits_preview_tail_for_overlay() {
+        assert_eq!(split_preview_tail("", "  "), (String::new(), String::new()));
+        assert_eq!(
+            split_preview_tail("hello ", "world"),
+            ("hello".to_string(), "world".to_string())
+        );
 
-        let long = "a".repeat(200);
-        let tail = format_preview_tail(&long, "");
-        assert_eq!(tail.chars().count(), OVERLAY_PREVIEW_MAX_CHARS);
+        let long = "a".repeat(300);
+        let (c_tail, o_tail) = split_preview_tail(&long, "next");
+        assert!(c_tail.chars().count() + o_tail.chars().count() < OVERLAY_PREVIEW_MAX_CHARS);
+        assert_eq!(o_tail, "next");
+        assert!(compute_rms_level(&[0.0; 16]) == 0.0);
+        assert!(compute_rms_level(&[0.2; 16]) > 0.8);
     }
 }

@@ -1,14 +1,19 @@
-//! Native on-screen Agent Activity Indicator overlay (click-through, topmost,
-//! excluded from capture via `WDA_EXCLUDEFROMCAPTURE` so it never pollutes
-//! screenshots, WinRT OCR, or `snap-diff`).
+//! Native on-screen Agent Activity & Voice Preview overlay (click-through,
+//! topmost, excluded from capture via `WDA_EXCLUDEFROMCAPTURE` so it never
+//! pollutes screenshots, WinRT OCR, or `snap-diff`).
+//!
+//! Renders DPI-aware, 3x-supersampled typography and analytic anti-aliased
+//! vector shapes in Veron's obsidian/terracotta/sage design language.
 
 use serde::Serialize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_ACTIVE_TTL_MS: u64 = 10_000;
-pub const DEFAULT_COOLDOWN_MS: u64 = 2_500;
-const DEFAULT_ACTIVE_LABEL: &str = "Veron Agent Active";
+pub const DEFAULT_COOLDOWN_MS: u64 = 1_800;
+const DEFAULT_ACTIVE_LABEL: &str = "Controlling PC";
+const DEFAULT_OBSERVE_LABEL: &str = "Observing screen";
+const DEFAULT_VOICE_LABEL: &str = "Listening…";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -18,10 +23,19 @@ pub enum OverlayMode {
     Cooldown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayKind {
+    Observe,
+    Control,
+    Voice,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct OverlayStatus {
     pub enabled: bool,
     pub edge: bool,
+    pub kind: OverlayKind,
     pub mode: OverlayMode,
     pub visible: bool,
     pub label: String,
@@ -33,8 +47,11 @@ struct OverlayInner {
     enabled: bool,
     edge: bool,
     voice_active: bool,
+    kind: OverlayKind,
     mode: OverlayMode,
     label: String,
+    partial_label: String,
+    voice_level: f32,
     until_ms: u64,
     cooldown_ms: u64,
 }
@@ -45,8 +62,11 @@ impl Default for OverlayInner {
             enabled: true,
             edge: true,
             voice_active: false,
+            kind: OverlayKind::Control,
             mode: OverlayMode::Off,
             label: String::new(),
+            partial_label: String::new(),
+            voice_level: 0.0,
             until_ms: 0,
             cooldown_ms: DEFAULT_COOLDOWN_MS,
         }
@@ -70,10 +90,11 @@ fn now_ms() -> u64 {
 pub fn set_enabled(enabled: bool) {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     st.enabled = enabled;
-    if !enabled {
+    if !enabled && !st.voice_active {
         st.mode = OverlayMode::Off;
         st.until_ms = 0;
         st.label.clear();
+        st.partial_label.clear();
     }
 }
 
@@ -88,11 +109,21 @@ pub fn set_off() {
     st.mode = OverlayMode::Off;
     st.until_ms = 0;
     st.label.clear();
+    st.partial_label.clear();
+    st.voice_level = 0.0;
 }
 
-/// Shows the native click-through overlay pill for active voice dictation,
-/// even when Agent Control's overlay toggle is turned off.
+/// Shows or updates the native click-through overlay pill for active voice
+/// dictation, even when Agent Control's overlay toggle is turned off.
 pub fn pulse_voice(ttl_ms: u64, label: Option<&str>) {
+    let text = label.map(str::trim).unwrap_or("");
+    pulse_voice_preview(ttl_ms, text, "", None);
+}
+
+/// Shows or updates the voice preview pill with separate committed and live
+/// partial transcript segments plus an optional normalized mic RMS level
+/// (`0.0..=1.0`) for the equalizer bars.
+pub fn pulse_voice_preview(ttl_ms: u64, committed: &str, partial: &str, level: Option<f32>) {
     #[cfg(windows)]
     win::ensure_started();
 
@@ -104,13 +135,29 @@ pub fn pulse_voice(ttl_ms: u64, label: Option<&str>) {
         ttl_ms
     };
     st.voice_active = true;
+    st.kind = OverlayKind::Voice;
     st.mode = OverlayMode::Active;
     st.until_ms = now.saturating_add(ttl);
-    st.label = label
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Listening...")
-        .to_string();
+    st.label = committed.trim().to_string();
+    st.partial_label = partial.trim().to_string();
+    if let Some(lvl) = level {
+        st.voice_level = lvl.clamp(0.0, 1.0);
+    }
+}
+
+/// Updates only the live microphone RMS level (`0.0..=1.0`) while the voice
+/// overlay is active so the equalizer bars respond smoothly in real time.
+pub fn set_voice_level(level: f32) {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    if st.voice_active {
+        let clamped = level.clamp(0.0, 1.0);
+        // Smooth rise/fall envelope.
+        st.voice_level = if clamped > st.voice_level {
+            st.voice_level * 0.35 + clamped * 0.65
+        } else {
+            st.voice_level * 0.72 + clamped * 0.28
+        };
+    }
 }
 
 /// Clears a voice dictation overlay pulse without disturbing an off control overlay.
@@ -121,13 +168,25 @@ pub fn clear_voice() {
         st.mode = OverlayMode::Off;
         st.until_ms = 0;
         st.label.clear();
+        st.partial_label.clear();
+        st.voice_level = 0.0;
     }
 }
 
 pub fn pulse_active(ttl_ms: u64, label: Option<&str>) {
+    pulse_agent(OverlayKind::Control, ttl_ms, label);
+}
+
+/// Shows or refreshes the native agent overlay in a specific work mode
+/// (`OverlayKind::Observe` or `OverlayKind::Control`).
+pub fn pulse_agent(kind: OverlayKind, ttl_ms: u64, label: Option<&str>) {
+    if kind == OverlayKind::Voice {
+        pulse_voice(ttl_ms, label);
+        return;
+    }
     {
         let st = state().lock().unwrap_or_else(|e| e.into_inner());
-        if !st.enabled {
+        if !st.enabled || st.voice_active {
             return;
         }
     }
@@ -136,7 +195,7 @@ pub fn pulse_active(ttl_ms: u64, label: Option<&str>) {
 
     let now = now_ms();
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    if !st.enabled {
+    if !st.enabled || st.voice_active {
         return;
     }
     let ttl = if ttl_ms == 0 {
@@ -150,34 +209,48 @@ pub fn pulse_active(ttl_ms: u64, label: Option<&str>) {
     } else {
         next_until
     };
+    st.kind = kind;
     st.mode = OverlayMode::Active;
+    let fallback = match kind {
+        OverlayKind::Observe => DEFAULT_OBSERVE_LABEL,
+        OverlayKind::Control => DEFAULT_ACTIVE_LABEL,
+        OverlayKind::Voice => DEFAULT_VOICE_LABEL,
+    };
     st.label = label
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_ACTIVE_LABEL)
+        .unwrap_or(fallback)
         .to_string();
+    st.partial_label.clear();
 }
 
-fn effective_mode(st: &OverlayInner, now: u64) -> OverlayMode {
+fn effective_mode(st: &OverlayInner, now: u64) -> (OverlayMode, f32) {
     if !st.enabled && !st.voice_active {
-        return OverlayMode::Off;
+        return (OverlayMode::Off, 0.0);
     }
     match st.mode {
-        OverlayMode::Off => OverlayMode::Off,
+        OverlayMode::Off => (OverlayMode::Off, 0.0),
         OverlayMode::Active => {
             if st.until_ms == 0 || now < st.until_ms {
-                OverlayMode::Active
-            } else if st.cooldown_ms > 0 && now < st.until_ms.saturating_add(st.cooldown_ms) {
-                OverlayMode::Cooldown
+                (OverlayMode::Active, 1.0)
+            } else if !st.voice_active
+                && st.cooldown_ms > 0
+                && now < st.until_ms.saturating_add(st.cooldown_ms)
+            {
+                let elapsed = now.saturating_sub(st.until_ms) as f32;
+                let frac = (elapsed / st.cooldown_ms.max(1) as f32).clamp(0.0, 1.0);
+                // Smooth cubic ease-out fade during cooldown.
+                let alpha = (1.0 - frac) * (1.0 - frac);
+                (OverlayMode::Cooldown, alpha)
             } else {
-                OverlayMode::Off
+                (OverlayMode::Off, 0.0)
             }
         }
         OverlayMode::Cooldown => {
             if st.until_ms > 0 && now >= st.until_ms {
-                OverlayMode::Off
+                (OverlayMode::Off, 0.0)
             } else {
-                OverlayMode::Cooldown
+                (OverlayMode::Cooldown, 0.65)
             }
         }
     }
@@ -186,24 +259,67 @@ fn effective_mode(st: &OverlayInner, now: u64) -> OverlayMode {
 pub fn get_status() -> OverlayStatus {
     let now = now_ms();
     let st = state().lock().unwrap_or_else(|e| e.into_inner());
-    let mode = effective_mode(&st, now);
+    let (mode, _) = effective_mode(&st, now);
+    let display_label = if mode == OverlayMode::Off {
+        String::new()
+    } else if st.kind == OverlayKind::Voice {
+        let joined = match (st.label.is_empty(), st.partial_label.is_empty()) {
+            (true, true) => DEFAULT_VOICE_LABEL.to_string(),
+            (false, true) => st.label.clone(),
+            (true, false) => st.partial_label.clone(),
+            (false, false) => format!("{} {}", st.label, st.partial_label),
+        };
+        joined
+    } else {
+        st.label.clone()
+    };
     OverlayStatus {
         enabled: st.enabled,
         edge: st.edge,
+        kind: st.kind,
         mode,
         visible: mode != OverlayMode::Off,
-        label: if mode == OverlayMode::Off {
-            String::new()
-        } else {
-            st.label.clone()
-        },
+        label: display_label,
         running: STARTED.get().is_some(),
+    }
+}
+
+/// Maps an agent control audit action and active control mode into an overlay
+/// work mode (`Observe` vs `Control`) and a concise human-readable status label.
+pub fn classify_agent_action(action: &str, is_full_mode: bool) -> (OverlayKind, &'static str) {
+    match action {
+        "screenshot" => (OverlayKind::Observe, "Capturing screen"),
+        "sense" => (OverlayKind::Observe, "Inspecting UI"),
+        "ui_tree" => (OverlayKind::Observe, "Reading UI tree"),
+        "ocr" => (OverlayKind::Observe, "Reading text"),
+        "find_image" => (OverlayKind::Observe, "Scanning screen"),
+        "snap_diff" => (OverlayKind::Observe, "Checking changes"),
+        "click" | "ui_click" | "ocr_click" | "click_mark" | "click_and_diff" => {
+            (OverlayKind::Control, "Clicking UI")
+        }
+        "type" | "ui_set" => (OverlayKind::Control, "Typing text"),
+        "key" => (OverlayKind::Control, "Pressing keys"),
+        "move" | "drag" => (OverlayKind::Control, "Moving cursor"),
+        "scroll" => (OverlayKind::Control, "Scrolling"),
+        "launch" => (OverlayKind::Control, "Launching app"),
+        "focus_window" | "window_op" => (OverlayKind::Control, "Managing window"),
+        "batch" => (OverlayKind::Control, "Running batch"),
+        "browser_start" | "cdp_ws_open" => (OverlayKind::Control, "Browser control"),
+        _ => {
+            if is_full_mode {
+                (OverlayKind::Control, DEFAULT_ACTIVE_LABEL)
+            } else {
+                (OverlayKind::Observe, DEFAULT_OBSERVE_LABEL)
+            }
+        }
     }
 }
 
 #[cfg(windows)]
 mod win {
-    use super::{effective_mode, now_ms, state, OverlayMode, STARTED};
+    use super::{
+        effective_mode, now_ms, state, OverlayKind, OverlayMode, DEFAULT_VOICE_LABEL, STARTED,
+    };
     use std::mem::size_of;
     use std::ptr;
     use std::time::{Duration, Instant};
@@ -215,8 +331,8 @@ mod win {
         GetDC, ReleaseDC, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER,
         ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
         CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_LEFT, DT_NOPREFIX,
-        DT_SINGLELINE, DT_VCENTER, FW_SEMIBOLD, HBITMAP, HDC, HGDIOBJ, OUT_DEFAULT_PRECIS,
-        TRANSPARENT,
+        DT_SINGLELINE, DT_VCENTER, FW_MEDIUM, FW_SEMIBOLD, HBITMAP, HDC, HGDIOBJ,
+        OUT_TT_ONLY_PRECIS, TRANSPARENT,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::HiDpi::{
@@ -231,6 +347,9 @@ mod win {
         WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         WS_POPUP,
     };
+
+    /// Supersampling factor for crisp anti-aliased GDI TrueType text rasterization.
+    const TEXT_SS: i32 = 3;
 
     pub fn ensure_started() {
         if STARTED.get().is_some() {
@@ -256,6 +375,39 @@ mod win {
             return HTTRANSPARENT as LRESULT;
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    #[derive(Clone, Copy)]
+    struct MonitorMetrics {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        scale: f32,
+    }
+
+    fn query_primary_monitor() -> MonitorMetrics {
+        let monitors = crate::control::screen::list_monitors().unwrap_or_default();
+        let mon = monitors
+            .iter()
+            .find(|m| m.is_primary)
+            .or_else(|| monitors.first());
+        match mon {
+            Some(m) => MonitorMetrics {
+                x: m.x,
+                y: m.y,
+                w: m.width.max(640),
+                h: m.height.max(480),
+                scale: (m.scale_factor as f32).clamp(1.0, 3.0),
+            },
+            None => MonitorMetrics {
+                x: 0,
+                y: 0,
+                w: unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640),
+                h: unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(480),
+                scale: 1.0,
+            },
+        }
     }
 
     struct DibSurface {
@@ -336,7 +488,7 @@ mod win {
             let dg = ((dst >> 8) & 0xFF) as f32 / 255.0;
             let db = (dst & 0xFF) as f32 / 255.0;
             let inv = 1.0 - a;
-            let oa = a + da * inv;
+            let oa = (a + da * inv).min(1.0);
             let or = (r * a + dr * inv).min(oa).min(1.0);
             let og = (g * a + dg * inv).min(oa).min(1.0);
             let ob = (b * a + db * inv).min(oa).min(1.0);
@@ -385,20 +537,52 @@ mod win {
         }
     }
 
-    fn create_font(px_height: i32) -> HGDIOBJ {
+    struct FontSet {
+        scale_key: i32,
+        body_ss: HGDIOBJ,
+        badge_ss: HGDIOBJ,
+    }
+
+    impl FontSet {
+        fn new(scale: f32) -> Self {
+            let scale_key = (scale * 100.0).round() as i32;
+            let body_h = (13.5 * scale * TEXT_SS as f32).round() as i32;
+            let badge_h = (10.0 * scale * TEXT_SS as f32).round() as i32;
+            Self {
+                scale_key,
+                body_ss: create_font(body_h, FW_MEDIUM as i32),
+                badge_ss: create_font(badge_h, FW_SEMIBOLD as i32),
+            }
+        }
+    }
+
+    impl Drop for FontSet {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.body_ss.is_null() {
+                    DeleteObject(self.body_ss);
+                }
+                if !self.badge_ss.is_null() {
+                    DeleteObject(self.badge_ss);
+                }
+            }
+        }
+    }
+
+    fn create_font(px_height: i32, weight: i32) -> HGDIOBJ {
         let face = wide("Segoe UI");
         unsafe {
             CreateFontW(
-                -px_height,
+                -px_height.max(8),
                 0,
                 0,
                 0,
-                FW_SEMIBOLD as i32,
+                weight,
                 0,
                 0,
                 0,
                 DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32,
+                OUT_TT_ONLY_PRECIS as u32,
                 CLIP_DEFAULT_PRECIS as u32,
                 ANTIALIASED_QUALITY as u32,
                 0,
@@ -407,19 +591,21 @@ mod win {
         }
     }
 
-    fn measure_text(text: &str, font: HGDIOBJ) -> (i32, i32) {
+    /// Measures text using a `TEXT_SS`-supersampled font, returning `(w, h)` in
+    /// final physical pixels.
+    fn measure_text_ss(text: &str, font_ss: HGDIOBJ) -> (i32, i32) {
         if text.is_empty() {
             return (0, 0);
         }
         unsafe {
             let hdc = GetDC(ptr::null_mut());
             let hdc_mem = CreateCompatibleDC(hdc);
-            let old = SelectObject(hdc_mem, font);
+            let old = SelectObject(hdc_mem, font_ss);
             let mut r = RECT {
                 left: 0,
                 top: 0,
-                right: 1200,
-                bottom: 120,
+                right: 4000 * TEXT_SS,
+                bottom: 240 * TEXT_SS,
             };
             let mut buf: Vec<u16> = text.encode_utf16().collect();
             DrawTextW(
@@ -432,70 +618,393 @@ mod win {
             SelectObject(hdc_mem, old);
             DeleteDC(hdc_mem);
             ReleaseDC(ptr::null_mut(), hdc);
-            ((r.right - r.left).max(0), (r.bottom - r.top).max(0))
+            let w = ((r.right - r.left).max(0) + TEXT_SS - 1) / TEXT_SS;
+            let h = ((r.bottom - r.top).max(0) + TEXT_SS - 1) / TEXT_SS;
+            (w, h)
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_text_mask(
-        surface: &mut DibSurface,
-        text: &str,
-        font: HGDIOBJ,
-        x: i32,
-        y: i32,
-        box_w: i32,
-        box_h: i32,
-        r: f32,
-        g: f32,
-        b: f32,
-        alpha: f32,
-    ) {
-        if text.is_empty() || box_w <= 0 || box_h <= 0 {
-            return;
-        }
-        let Some(mut mask) = DibSurface::new(box_w, box_h) else {
-            return;
-        };
-        mask.clear();
-        unsafe {
-            let old = SelectObject(mask.hdc_mem, font);
-            SetBkMode(mask.hdc_mem, TRANSPARENT as i32);
-            SetTextColor(mask.hdc_mem, 0x00FF_FFFF);
-            let mut rect = RECT {
-                left: 0,
-                top: 0,
-                right: box_w,
-                bottom: box_h,
+    /// Pre-rasterized anti-aliased alpha mask produced by 3x supersampling.
+    struct AlphaMask {
+        w: i32,
+        h: i32,
+        alpha: Vec<u8>,
+    }
+
+    impl AlphaMask {
+        fn rasterize(text: &str, font_ss: HGDIOBJ) -> Self {
+            if text.is_empty() {
+                return Self {
+                    w: 0,
+                    h: 0,
+                    alpha: Vec::new(),
+                };
+            }
+            let (tw, th) = measure_text_ss(text, font_ss);
+            let out_w = tw + 2;
+            let out_h = th + 2;
+            let hi_w = out_w * TEXT_SS;
+            let hi_h = out_h * TEXT_SS;
+            let Some(mut hi) = DibSurface::new(hi_w, hi_h) else {
+                return Self {
+                    w: 0,
+                    h: 0,
+                    alpha: Vec::new(),
+                };
             };
-            let mut buf: Vec<u16> = text.encode_utf16().collect();
-            DrawTextW(
-                mask.hdc_mem,
-                buf.as_mut_ptr(),
-                buf.len() as i32,
-                &mut rect,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            SelectObject(mask.hdc_mem, old);
+            hi.clear();
+            unsafe {
+                let old = SelectObject(hi.hdc_mem, font_ss);
+                SetBkMode(hi.hdc_mem, TRANSPARENT as i32);
+                SetTextColor(hi.hdc_mem, 0x00FF_FFFF);
+                let mut rect = RECT {
+                    left: TEXT_SS,
+                    top: TEXT_SS,
+                    right: hi_w,
+                    bottom: hi_h,
+                };
+                let mut buf: Vec<u16> = text.encode_utf16().collect();
+                DrawTextW(
+                    hi.hdc_mem,
+                    buf.as_mut_ptr(),
+                    buf.len() as i32,
+                    &mut rect,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                SelectObject(hi.hdc_mem, old);
+            }
+
+            let src = hi.pixels_mut();
+            let hi_w_u = hi_w as usize;
+            let ss = TEXT_SS as usize;
+            let denom = (ss * ss) as f32 * 255.0;
+            let mut alpha = vec![0u8; (out_w as usize) * (out_h as usize)];
+            for oy in 0..(out_h as usize) {
+                for ox in 0..(out_w as usize) {
+                    let mut sum = 0u32;
+                    for sy in 0..ss {
+                        let row = (oy * ss + sy) * hi_w_u + ox * ss;
+                        for sx in 0..ss {
+                            let p = src[row + sx];
+                            let m = (((p >> 16) & 0xFF) as u8)
+                                .max(((p >> 8) & 0xFF) as u8)
+                                .max((p & 0xFF) as u8);
+                            sum += m as u32;
+                        }
+                    }
+                    if sum > 0 {
+                        let cov = (sum as f32 / denom).clamp(0.0, 1.0);
+                        // Gentle gamma curve keeps thin TrueType strokes crisp on dark glass.
+                        let crisp = cov.powf(0.86);
+                        alpha[oy * (out_w as usize) + ox] = (crisp * 255.0).round() as u8;
+                    }
+                }
+            }
+            Self {
+                w: out_w,
+                h: out_h,
+                alpha,
+            }
         }
-        let mw = mask.w as usize;
-        let mh = mask.h as usize;
-        let src = mask.pixels_mut();
-        for py in 0..mh {
-            for px in 0..mw {
-                let p = src[py * mw + px];
-                let m = (((p >> 16) & 0xFF) as u8)
-                    .max(((p >> 8) & 0xFF) as u8)
-                    .max((p & 0xFF) as u8);
-                if m > 0 {
-                    let a = (m as f32 / 255.0) * alpha;
-                    surface.blend_px(x + px as i32, y + py as i32, r, g, b, a);
+
+        fn blit(
+            &self,
+            surface: &mut DibSurface,
+            x: i32,
+            y: i32,
+            r: f32,
+            g: f32,
+            b: f32,
+            opacity: f32,
+        ) {
+            if self.w <= 0 || self.h <= 0 || opacity <= 0.001 {
+                return;
+            }
+            let w_u = self.w as usize;
+            let h_u = self.h as usize;
+            for py in 0..h_u {
+                let row = py * w_u;
+                for px in 0..w_u {
+                    let m = self.alpha[row + px];
+                    if m > 0 {
+                        let a = (m as f32 / 255.0) * opacity;
+                        surface.blend_px(x + px as i32, y + py as i32, r, g, b, a);
+                    }
                 }
             }
         }
     }
 
+    /// A styled run on a single wrapped text line.
+    struct CachedRun {
+        mask: AlphaMask,
+        x_offset: i32,
+        is_muted: bool,
+    }
+
+    struct CachedLine {
+        runs: Vec<CachedRun>,
+        height: i32,
+    }
+
+    struct CachedTextLayout {
+        key: (i32, OverlayKind, String, String, i32),
+        badge: Option<(AlphaMask, i32, i32)>,
+        lines: Vec<CachedLine>,
+        text_block_w: i32,
+        text_block_h: i32,
+    }
+
+    fn truncate_prefix_to_width(text: &str, font_ss: HGDIOBJ, max_w: i32) -> String {
+        let (tw, _) = measure_text_ss(text, font_ss);
+        if tw <= max_w {
+            return text.to_string();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut lo = 1usize;
+        let mut hi = chars.len();
+        let mut best = String::from("…");
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            let suffix: String = chars[chars.len() - mid..].iter().collect();
+            let candidate = format!("…{}", suffix.trim_start());
+            let (cw, _) = measure_text_ss(&candidate, font_ss);
+            if cw <= max_w {
+                best = candidate;
+                lo = mid + 1;
+            } else {
+                hi = mid.saturating_sub(1);
+                if mid == 0 {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    fn truncate_suffix_to_width(text: &str, font_ss: HGDIOBJ, max_w: i32) -> String {
+        let (tw, _) = measure_text_ss(text, font_ss);
+        if tw <= max_w {
+            return text.to_string();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut lo = 1usize;
+        let mut hi = chars.len();
+        let mut best = String::from("…");
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            let prefix: String = chars[..mid].iter().collect();
+            let candidate = format!("{}…", prefix.trim_end());
+            let (cw, _) = measure_text_ss(&candidate, font_ss);
+            if cw <= max_w {
+                best = candidate;
+                lo = mid + 1;
+            } else {
+                hi = mid.saturating_sub(1);
+                if mid == 0 {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    /// Word-wraps `(committed, partial)` into at most 2 lines, keeping the
+    /// latest spoken tail visible when text exceeds 2 lines.
+    fn build_voice_lines(
+        committed: &str,
+        partial: &str,
+        font_ss: HGDIOBJ,
+        max_line_w: i32,
+        line_gap: i32,
+    ) -> (Vec<CachedLine>, i32, i32) {
+        if committed.is_empty() && partial.is_empty() {
+            let mask = AlphaMask::rasterize(DEFAULT_VOICE_LABEL, font_ss);
+            let w = mask.w;
+            let h = mask.h;
+            let line = CachedLine {
+                runs: vec![CachedRun {
+                    mask,
+                    x_offset: 0,
+                    is_muted: true,
+                }],
+                height: h,
+            };
+            return (vec![line], w, h);
+        }
+
+        // Tokenize into words tagged with committed (false) vs partial (true).
+        let mut words: Vec<(String, bool)> = Vec::new();
+        for w in committed.split_whitespace() {
+            words.push((w.to_string(), false));
+        }
+        for w in partial.split_whitespace() {
+            words.push((w.to_string(), true));
+        }
+
+        // Build lines greedily from left to right; if > 2 lines, drop oldest
+        // lines and prefix line 1 with `…`.
+        let mut raw_lines: Vec<Vec<(String, bool)>> = Vec::new();
+        let mut cur: Vec<(String, bool)> = Vec::new();
+        let mut cur_str = String::new();
+        for (word, is_partial) in words {
+            let next_str = if cur_str.is_empty() {
+                word.clone()
+            } else {
+                format!("{cur_str} {word}")
+            };
+            let (nw, _) = measure_text_ss(&next_str, font_ss);
+            if !cur.is_empty() && nw > max_line_w {
+                raw_lines.push(cur);
+                cur = vec![(word.clone(), is_partial)];
+                cur_str = word;
+            } else {
+                cur.push((word, is_partial));
+                cur_str = next_str;
+            }
+        }
+        if !cur.is_empty() {
+            raw_lines.push(cur);
+        }
+
+        let ellipsize_first = raw_lines.len() > 2;
+        if raw_lines.len() > 2 {
+            let start = raw_lines.len() - 2;
+            raw_lines = raw_lines.split_off(start);
+        }
+
+        let (space_w, _) = measure_text_ss(" ", font_ss);
+        let space_w = space_w.max(3);
+        let mut out_lines = Vec::with_capacity(raw_lines.len());
+        let mut max_w = 0i32;
+        let mut total_h = 0i32;
+
+        for (idx, line_words) in raw_lines.into_iter().enumerate() {
+            // Merge contiguous tokens with the same muted flag into runs.
+            let mut merged: Vec<(String, bool)> = Vec::new();
+            for (w, is_muted) in line_words {
+                if let Some((last_text, last_muted)) = merged.last_mut() {
+                    if *last_muted == is_muted {
+                        last_text.push(' ');
+                        last_text.push_str(&w);
+                        continue;
+                    }
+                }
+                merged.push((w, is_muted));
+            }
+            if idx == 0 && ellipsize_first {
+                if let Some((first_text, _)) = merged.first_mut() {
+                    *first_text = format!("… {first_text}");
+                }
+            }
+            // Guard against a single ultra-long word exceeding max_line_w.
+            if merged.len() == 1 {
+                let (ref mut txt, _) = merged[0];
+                *txt = truncate_prefix_to_width(txt, font_ss, max_line_w);
+            }
+
+            let mut runs = Vec::with_capacity(merged.len());
+            let mut x_off = 0i32;
+            let mut lh = 0i32;
+            for (run_idx, (txt, is_muted)) in merged.into_iter().enumerate() {
+                if run_idx > 0 {
+                    x_off += space_w;
+                }
+                let mask = AlphaMask::rasterize(&txt, font_ss);
+                let rw = mask.w;
+                let rh = mask.h;
+                runs.push(CachedRun {
+                    mask,
+                    x_offset: x_off,
+                    is_muted,
+                });
+                x_off += (rw - 2).max(0);
+                lh = lh.max(rh);
+            }
+            let lw = x_off + 2;
+            max_w = max_w.max(lw);
+            if idx > 0 {
+                total_h += line_gap;
+            }
+            total_h += lh;
+            out_lines.push(CachedLine { runs, height: lh });
+        }
+
+        (out_lines, max_w, total_h)
+    }
+
+    fn ensure_text_layout<'a>(
+        cache: &'a mut Option<CachedTextLayout>,
+        fonts: &FontSet,
+        kind: OverlayKind,
+        label: &str,
+        partial: &str,
+        max_text_w: i32,
+        scale: f32,
+    ) -> &'a CachedTextLayout {
+        let key = (
+            fonts.scale_key,
+            kind,
+            label.to_string(),
+            partial.to_string(),
+            max_text_w,
+        );
+        let hit = cache.as_ref().is_some_and(|c| c.key == key);
+        if !hit {
+            let line_gap = (2.0 * scale).round() as i32;
+            let (badge, lines, text_block_w, text_block_h) = match kind {
+                OverlayKind::Voice => {
+                    let (lines, w, h) =
+                        build_voice_lines(label, partial, fonts.body_ss, max_text_w, line_gap);
+                    (None, lines, w, h)
+                }
+                OverlayKind::Observe | OverlayKind::Control => {
+                    let badge_text = match kind {
+                        OverlayKind::Observe => "OBSERVE",
+                        OverlayKind::Control => "AGENT",
+                        OverlayKind::Voice => "",
+                    };
+                    let badge_mask = AlphaMask::rasterize(badge_text, fonts.badge_ss);
+                    let bw = badge_mask.w;
+                    let bh = badge_mask.h;
+                    let badge_total_w = bw + (14.0 * scale).round() as i32;
+                    let body_max_w = (max_text_w - badge_total_w - (10.0 * scale).round() as i32)
+                        .max((100.0 * scale).round() as i32);
+                    let trimmed = truncate_suffix_to_width(label, fonts.body_ss, body_max_w);
+                    let body_mask = AlphaMask::rasterize(&trimmed, fonts.body_ss);
+                    let lw = body_mask.w;
+                    let lh = body_mask.h;
+                    let line = CachedLine {
+                        runs: vec![CachedRun {
+                            mask: body_mask,
+                            x_offset: 0,
+                            is_muted: false,
+                        }],
+                        height: lh,
+                    };
+                    (Some((badge_mask, bw, bh)), vec![line], lw, lh)
+                }
+            };
+            *cache = Some(CachedTextLayout {
+                key,
+                badge,
+                lines,
+                text_block_w,
+                text_block_h,
+            });
+        }
+        cache.as_ref().unwrap()
+    }
+
+    #[inline]
+    fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+        let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
     #[inline]
     fn sdf_round_rect(x: f32, y: f32, cx: f32, cy: f32, hw: f32, hh: f32, rad: f32) -> f32 {
+        let rad = rad.min(hw).min(hh);
         let dx = (x - cx).abs() - (hw - rad);
         let dy = (y - cy).abs() - (hh - rad);
         let outside = (dx.max(0.0) * dx.max(0.0) + dy.max(0.0) * dy.max(0.0)).sqrt();
@@ -508,40 +1017,243 @@ mod win {
         a + (b - a) * t
     }
 
-    fn render_pill(
-        hwnd: HWND,
-        mode: OverlayMode,
-        label: &str,
+    /// Signed distance to a closed 2D polygon (negative inside, positive outside).
+    fn sdf_polygon(px: f32, py: f32, verts: &[(f32, f32)]) -> f32 {
+        let n = verts.len();
+        let mut d2 = f32::MAX;
+        let mut s = 1.0f32;
+        let mut j = n - 1;
+        for i in 0..n {
+            let (vx, vy) = verts[i];
+            let (wx, wy) = verts[j];
+            let ex = wx - vx;
+            let ey = wy - vy;
+            let pxv = px - vx;
+            let pyv = py - vy;
+            let denom = ex * ex + ey * ey;
+            let t = if denom > 1e-8 {
+                ((pxv * ex + pyv * ey) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let bx = pxv - ex * t;
+            let by = pyv - ey * t;
+            d2 = d2.min(bx * bx + by * by);
+
+            let c0 = py >= vy;
+            let c1 = py < wy;
+            let c2 = ex * pyv > ey * pxv;
+            if (c0 && c1 && c2) || (!c0 && !c1 && !c2) {
+                s = -s;
+            }
+            j = i;
+        }
+        s * d2.sqrt()
+    }
+
+    /// Draws the branded Veron double-chevron vector icon with analytic AA and
+    /// smooth cascade motion.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_veron_chevron(
+        surface: &mut DibSurface,
+        cx: f32,
+        cy: f32,
+        size: f32,
+        col: (f32, f32, f32),
         t_sec: f32,
-        surface_cache: &mut Option<DibSurface>,
-        font: HGDIOBJ,
+        animated: bool,
+        master_alpha: f32,
     ) {
-        let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640);
-        let pad_glow = 10i32;
-        let pill_h = 30i32;
-        let max_pill_w = (screen_w * 72 / 100).max(320);
-        let max_text_w = (max_pill_w - pill_h - 18).max(80);
-        let mut display_label = label.to_string();
-        let (mut tw, mut th) = measure_text(&display_label, font);
-        if tw > max_text_w {
-            let chars: Vec<char> = label.chars().collect();
-            let mut keep = chars.len();
-            while keep > 1 {
-                keep -= 1;
-                let suffix: String = chars[chars.len() - keep..].iter().collect();
-                let candidate = format!("…{suffix}");
-                let (cw, ch) = measure_text(&candidate, font);
-                display_label = candidate;
-                tw = cw;
-                th = ch;
-                if cw <= max_text_w {
-                    break;
+        // Coordinates normalized to [0..1] from VeronStatusIndicator.tsx (256x260 viewBox).
+        const UPPER: [(f32, f32); 6] = [
+            (16.0 / 256.0, 18.0 / 260.0),
+            (72.0 / 256.0, 18.0 / 260.0),
+            (128.0 / 256.0, 74.0 / 260.0),
+            (184.0 / 256.0, 18.0 / 260.0),
+            (240.0 / 256.0, 18.0 / 260.0),
+            (128.0 / 256.0, 130.0 / 260.0),
+        ];
+        const LOWER: [(f32, f32); 6] = [
+            (32.0 / 256.0, 146.0 / 260.0),
+            (80.0 / 256.0, 146.0 / 260.0),
+            (128.0 / 256.0, 194.0 / 260.0),
+            (176.0 / 256.0, 146.0 / 260.0),
+            (224.0 / 256.0, 146.0 / 260.0),
+            (128.0 / 256.0, 242.0 / 260.0),
+        ];
+
+        let (upper_dy, upper_a, lower_dy, lower_a) = if animated {
+            let phase = (t_sec * 1.15).fract();
+            let u_wave = (phase * std::f32::consts::TAU).sin().max(0.0);
+            let l_wave = (((phase + 0.62).fract()) * std::f32::consts::TAU)
+                .sin()
+                .max(0.0);
+            (
+                u_wave * 0.08 * size,
+                lerp(0.55, 1.0, u_wave),
+                l_wave * 0.08 * size,
+                lerp(0.42, 1.0, l_wave),
+            )
+        } else {
+            let breathe = 0.5 + 0.5 * (t_sec * 2.2).sin();
+            (
+                0.0,
+                lerp(0.75, 1.0, breathe),
+                0.0,
+                lerp(0.60, 0.92, breathe),
+            )
+        };
+
+        let ox = cx - size * 0.5;
+        let oy = cy - size * 0.5;
+
+        let map_verts = |src: &[(f32, f32); 6], dy: f32| -> [(f32, f32); 6] {
+            let mut out = [(0.0, 0.0); 6];
+            for (i, &(nx, ny)) in src.iter().enumerate() {
+                out[i] = (ox + nx * size, oy + ny * size + dy);
+            }
+            out
+        };
+        let u_verts = map_verts(&UPPER, upper_dy);
+        let l_verts = map_verts(&LOWER, lower_dy);
+
+        let min_x = (ox - 2.0).floor() as i32;
+        let max_x = (ox + size + 2.0).ceil() as i32;
+        let min_y = (oy - 2.0).floor() as i32;
+        let max_y = (oy + size + 4.0).ceil() as i32;
+
+        for y in min_y..=max_y {
+            let fy = y as f32 + 0.5;
+            for x in min_x..=max_x {
+                let fx = x as f32 + 0.5;
+                let du = sdf_polygon(fx, fy, &u_verts);
+                let cu = smoothstep(0.6, -0.6, du);
+                if cu > 0.001 {
+                    surface.blend_px(x, y, col.0, col.1, col.2, cu * upper_a * master_alpha);
+                }
+                let dl = sdf_polygon(fx, fy, &l_verts);
+                let cl = smoothstep(0.6, -0.6, dl);
+                if cl > 0.001 {
+                    surface.blend_px(x, y, col.0, col.1, col.2, cl * lower_a * master_alpha);
                 }
             }
         }
-        let pill_w = (pill_h + tw + 18).clamp(110, max_pill_w);
-        let surf_w = pill_w + pad_glow * 2;
-        let surf_h = pill_h + pad_glow * 2;
+    }
+
+    /// Draws a crisp 5-bar voice equalizer driven by live mic RMS + smooth wave.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_voice_waveform(
+        surface: &mut DibSurface,
+        cx: f32,
+        cy: f32,
+        scale: f32,
+        col: (f32, f32, f32),
+        t_sec: f32,
+        level: f32,
+        master_alpha: f32,
+    ) {
+        const WEIGHTS: [f32; 5] = [0.55, 0.85, 1.0, 0.82, 0.52];
+        const PHASES: [f32; 5] = [0.0, 1.25, 2.5, 3.75, 5.0];
+        let bar_w = (2.3 * scale).max(2.0);
+        let gap = 2.4 * scale;
+        let pitch = bar_w + gap;
+        let total_w = bar_w * 5.0 + gap * 4.0;
+        let start_x = cx - total_w * 0.5 + bar_w * 0.5;
+        let min_h = 4.2 * scale;
+        let max_h = 16.5 * scale;
+
+        let energy = (level * 1.45).clamp(0.0, 1.0);
+        let min_y = (cy - max_h * 0.5 - 2.0).floor() as i32;
+        let max_y = (cy + max_h * 0.5 + 2.0).ceil() as i32;
+
+        for i in 0..5 {
+            let bx = start_x + i as f32 * pitch;
+            let idle = 0.5 + 0.5 * (t_sec * 4.6 + PHASES[i]).sin();
+            let active_osc = 0.5 + 0.5 * (t_sec * 11.5 + PHASES[i] * 1.3).sin();
+            let h_frac = lerp(0.14 + idle * 0.22, 0.35 + active_osc * 0.65, energy) * WEIGHTS[i];
+            let bh = lerp(min_h, max_h, h_frac.clamp(0.0, 1.0));
+            let hw = bar_w * 0.5;
+            let hh = bh * 0.5;
+            let rad = hw;
+
+            let x0 = (bx - hw - 1.5).floor() as i32;
+            let x1 = (bx + hw + 1.5).ceil() as i32;
+            for y in min_y..=max_y {
+                let fy = y as f32 + 0.5;
+                for x in x0..=x1 {
+                    let fx = x as f32 + 0.5;
+                    let d = sdf_round_rect(fx, fy, bx, cy, hw, hh, rad);
+                    let cov = smoothstep(0.55, -0.55, d);
+                    if cov > 0.001 {
+                        let a = lerp(0.75, 1.0, h_frac) * cov * master_alpha;
+                        surface.blend_px(x, y, col.0, col.1, col.2, a);
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_pill(
+        hwnd: HWND,
+        mon: MonitorMetrics,
+        kind: OverlayKind,
+        mode: OverlayMode,
+        master_alpha: f32,
+        label: &str,
+        partial: &str,
+        voice_level: f32,
+        t_sec: f32,
+        surface_cache: &mut Option<DibSurface>,
+        fonts: &FontSet,
+        text_cache: &mut Option<CachedTextLayout>,
+    ) {
+        let scale = mon.scale;
+        let pad_x = (16.0 * scale).round() as i32;
+        let pad_top = (10.0 * scale).round() as i32;
+        let pad_bottom = (20.0 * scale).round() as i32;
+
+        let max_pill_w = ((mon.w as f32 * 0.56).min(560.0 * scale)).max(240.0 * scale) as i32;
+        let left_icon_w = match kind {
+            OverlayKind::Voice => (24.0 * scale).round() as i32,
+            OverlayKind::Observe | OverlayKind::Control => (16.0 * scale).round() as i32,
+        };
+        let pad_inner_l = (14.0 * scale).round() as i32;
+        let pad_inner_r = (16.0 * scale).round() as i32;
+        let icon_gap = (11.0 * scale).round() as i32;
+        let divider_extra = if kind == OverlayKind::Voice {
+            (10.0 * scale).round() as i32
+        } else {
+            0
+        };
+        let max_text_w =
+            (max_pill_w - pad_inner_l - left_icon_w - icon_gap - divider_extra - pad_inner_r)
+                .max((120.0 * scale).round() as i32);
+
+        let layout = ensure_text_layout(text_cache, fonts, kind, label, partial, max_text_w, scale);
+
+        let badge_pad_x = (7.0 * scale).round() as i32;
+        let badge_pad_y = (2.5 * scale).round() as i32;
+        let badge_gap = (9.0 * scale).round() as i32;
+        let badge_slot_w = match &layout.badge {
+            Some((_, bw, _)) => *bw + badge_pad_x * 2 + badge_gap,
+            None => 0,
+        };
+
+        let content_w = left_icon_w + icon_gap + divider_extra + badge_slot_w + layout.text_block_w;
+        let min_pill_w = (128.0 * scale).round() as i32;
+        let pill_w = (pad_inner_l + content_w + pad_inner_r).clamp(min_pill_w, max_pill_w);
+
+        let single_line_h = (36.0 * scale).round() as i32;
+        let pad_v = (9.0 * scale).round() as i32;
+        let pill_h = if layout.lines.len() > 1 {
+            (layout.text_block_h + pad_v * 2).max((52.0 * scale).round() as i32)
+        } else {
+            single_line_h.max(layout.text_block_h + (14.0 * scale).round() as i32)
+        };
+
+        let surf_w = pill_w + pad_x * 2;
+        let surf_h = pill_h + pad_top + pad_bottom;
 
         let need_new = match surface_cache {
             Some(s) => s.w != surf_w || s.h != surf_h,
@@ -555,151 +1267,293 @@ mod win {
         };
         surface.clear();
 
-        let (col, glow_mul, rim_alpha) = match mode {
-            OverlayMode::Active => {
-                let b = 0.5 + 0.5 * (t_sec * 2.2).sin();
+        // Veron semantic palette (matches src/index.css):
+        //   Control / Voice: terracotta #d97757 -> #e89274
+        //   Observe:         sage green #87a26a -> #9bb87c
+        //   Cooldown:        warm amber #c8a258 (smooth calm fade)
+        let accent = match (kind, mode) {
+            (_, OverlayMode::Cooldown) => (0.784, 0.635, 0.345),
+            (OverlayKind::Observe, _) => {
+                let b = 0.5 + 0.5 * (t_sec * 2.0).sin();
                 (
-                    (
-                        lerp(0.14, 0.24, b),
-                        lerp(0.78, 0.88, b),
-                        lerp(0.42, 0.52, b),
-                    ),
-                    lerp(0.88, 1.0, b),
-                    lerp(0.46, 0.64, b),
+                    lerp(0.51, 0.60, b),
+                    lerp(0.635, 0.725, b),
+                    lerp(0.415, 0.49, b),
                 )
             }
-            OverlayMode::Cooldown => {
-                let raw = 0.5 + 0.5 * (t_sec * 12.0).sin();
-                let w = raw * raw * (3.0 - 2.0 * raw);
+            (OverlayKind::Control, _) | (OverlayKind::Voice, _) => {
+                let b = 0.5 + 0.5 * (t_sec * 2.4).sin();
                 (
-                    (lerp(0.84, 1.0, w), lerp(0.44, 0.78, w), lerp(0.08, 0.22, w)),
-                    lerp(0.25, 1.0, w),
-                    lerp(0.20, 0.90, w),
+                    lerp(0.851, 0.910, b),
+                    lerp(0.467, 0.565, b),
+                    lerp(0.341, 0.435, b),
                 )
             }
-            OverlayMode::Off => ((0.0, 0.0, 0.0), 0.0, 0.0),
         };
 
-        let cx = surf_w as f32 / 2.0;
-        let cy = surf_h as f32 / 2.0;
-        let hw = pill_w as f32 / 2.0;
-        let hh = pill_h as f32 / 2.0;
-        let orb_x = pad_glow as f32 + hh;
-        let orb_y = cy;
-        let orb_r = 5.5f32;
-        let bloom_r = 14.0f32;
+        let cx = surf_w as f32 * 0.5;
+        let cy = pad_top as f32 + pill_h as f32 * 0.5;
+        let hw = pill_w as f32 * 0.5;
+        let hh = pill_h as f32 * 0.5;
+        let rad = if layout.lines.len() > 1 {
+            (14.0 * scale).min(hh)
+        } else {
+            hh
+        };
 
+        let shadow_dy = 3.5 * scale;
+        let shadow_sigma = 7.2 * scale;
+        let border_w = (1.0 * scale).max(1.0);
+        let icon_cx = pad_x as f32 + pad_inner_l as f32 + left_icon_w as f32 * 0.5;
+        let icon_cy = cy;
+        let glow_r = 32.0 * scale;
+
+        // Pass 1: ambient drop shadow, obsidian glass body, inner sheen & hairline border.
         for y in 0..surf_h {
             let fy = y as f32 + 0.5;
+            let v_grad = ((fy - (cy - hh)) / (pill_h as f32)).clamp(0.0, 1.0);
             for x in 0..surf_w {
                 let fx = x as f32 + 0.5;
-                let d = sdf_round_rect(fx, fy, cx, cy, hw, hh, hh);
-                if d > 0.0 && d < pad_glow as f32 {
-                    let u = 1.0 - d / pad_glow as f32;
-                    surface.blend_px(x, y, col.0, col.1, col.2, u * u * 0.22 * glow_mul);
-                }
-                if d <= 0.7 {
-                    let aa = (0.7 - d).clamp(0.0, 1.0);
-                    surface.blend_px(x, y, 0.075, 0.075, 0.078, 0.88 * aa);
-                    if d > -1.6 {
-                        let rim = 1.0 - (d.abs() / 1.6).clamp(0.0, 1.0);
-                        surface.blend_px(x, y, col.0, col.1, col.2, rim * rim_alpha * aa);
+                let d = sdf_round_rect(fx, fy, cx, cy, hw, hh, rad);
+
+                // Soft Gaussian drop shadow beneath the pill.
+                let sd = sdf_round_rect(fx, fy - shadow_dy, cx, cy, hw, hh, rad);
+                if d > -1.0 && sd < shadow_sigma * 2.8 {
+                    let dist = sd.max(0.0);
+                    let g = (-(dist * dist) / (2.0 * shadow_sigma * shadow_sigma)).exp();
+                    let sa = g * 0.42 * master_alpha;
+                    if sa > 0.002 {
+                        surface.blend_px(x, y, 0.0, 0.0, 0.0, sa);
                     }
                 }
-                let od = ((fx - orb_x) * (fx - orb_x) + (fy - orb_y) * (fy - orb_y)).sqrt();
-                if od < bloom_r {
-                    let u = 1.0 - od / bloom_r;
-                    surface.blend_px(x, y, col.0, col.1, col.2, u * u * 0.40 * glow_mul);
-                }
-                if od < orb_r + 1.0 {
-                    let aa = (orb_r + 1.0 - od).clamp(0.0, 1.0);
-                    surface.blend_px(x, y, col.0, col.1, col.2, aa * (0.75 + 0.25 * glow_mul));
-                }
-                if od < orb_r * 0.5 {
-                    let u = 1.0 - od / (orb_r * 0.5);
-                    surface.blend_px(x, y, 1.0, 1.0, 1.0, u * 0.75);
+
+                // Glass body fill.
+                let fill_cov = smoothstep(0.55, -0.55, d);
+                if fill_cov > 0.001 {
+                    let bg_r = lerp(0.130, 0.086, v_grad);
+                    let bg_g = lerp(0.128, 0.084, v_grad);
+                    let bg_b = lerp(0.120, 0.078, v_grad);
+                    surface.blend_px(x, y, bg_r, bg_g, bg_b, 0.94 * fill_cov * master_alpha);
+
+                    // Subtle accent wash behind the left icon, cleanly clipped to pill interior.
+                    let dx = fx - icon_cx;
+                    let dy = fy - icon_cy;
+                    let id = (dx * dx + dy * dy).sqrt();
+                    if id < glow_r {
+                        let u = 1.0 - id / glow_r;
+                        surface.blend_px(
+                            x,
+                            y,
+                            accent.0,
+                            accent.1,
+                            accent.2,
+                            u * u * 0.13 * fill_cov * master_alpha,
+                        );
+                    }
+
+                    // Faint top inner highlight for tactile glass edge.
+                    if v_grad < 0.35 && d > -(border_w + 1.2 * scale) && d < -border_w * 0.4 {
+                        let spec = (1.0 - v_grad / 0.35) * 0.065 * fill_cov * master_alpha;
+                        surface.blend_px(x, y, 0.98, 0.976, 0.96, spec);
+                    }
+
+                    // Crisp 1px hairline border (warm ivory tinted with active mode accent).
+                    let inner_cov = smoothstep(0.55, -0.55, d + border_w);
+                    let ring = (fill_cov - inner_cov).clamp(0.0, 1.0);
+                    if ring > 0.001 {
+                        let br = lerp(0.98, accent.0, 0.42);
+                        let bg = lerp(0.976, accent.1, 0.42);
+                        let bb = lerp(0.96, accent.2, 0.42);
+                        let ba = lerp(0.36, 0.22, v_grad) * ring * master_alpha;
+                        surface.blend_px(x, y, br, bg, bb, ba);
+                    }
                 }
             }
         }
 
-        let tx = pad_glow + pill_h + 2;
-        let ty = (surf_h - (th + 6)) / 2;
-        draw_text_mask(
-            surface,
-            &display_label,
-            font,
-            tx,
-            ty,
-            tw + 8,
-            th + 6,
-            0.96,
-            0.96,
-            0.95,
-            0.96,
-        );
+        // Pass 2: left vector icon.
+        match kind {
+            OverlayKind::Voice => {
+                draw_voice_waveform(
+                    surface,
+                    icon_cx,
+                    icon_cy,
+                    scale,
+                    accent,
+                    t_sec,
+                    voice_level,
+                    master_alpha,
+                );
+                // Hairline vertical divider between waveform and transcript.
+                let div_x = (pad_x + pad_inner_l + left_icon_w + icon_gap / 2) as f32;
+                let div_hh = (pill_h as f32 * 0.24).min(11.0 * scale);
+                let x0 = (div_x - 1.0).floor() as i32;
+                let x1 = (div_x + 1.0).ceil() as i32;
+                let y0 = (cy - div_hh - 1.0).floor() as i32;
+                let y1 = (cy + div_hh + 1.0).ceil() as i32;
+                for y in y0..=y1 {
+                    let fy = y as f32 + 0.5;
+                    for x in x0..=x1 {
+                        let fx = x as f32 + 0.5;
+                        let d = sdf_round_rect(fx, fy, div_x, cy, 0.5 * scale, div_hh, 0.5 * scale);
+                        let cov = smoothstep(0.55, -0.55, d);
+                        if cov > 0.001 {
+                            surface.blend_px(x, y, 0.98, 0.976, 0.96, 0.14 * cov * master_alpha);
+                        }
+                    }
+                }
+            }
+            OverlayKind::Observe | OverlayKind::Control => {
+                draw_veron_chevron(
+                    surface,
+                    icon_cx,
+                    icon_cy,
+                    14.5 * scale,
+                    accent,
+                    t_sec,
+                    kind == OverlayKind::Control && mode == OverlayMode::Active,
+                    master_alpha,
+                );
+            }
+        }
 
-        let dst_x = (screen_w - surf_w) / 2;
-        let dst_y = 8 - pad_glow;
+        // Pass 3: optional agent mode badge chip (`OBSERVE` / `AGENT`).
+        let mut cursor_x = pad_x + pad_inner_l + left_icon_w + icon_gap + divider_extra;
+        if let Some((badge_mask, bw, bh)) = &layout.badge {
+            let chip_w = (*bw + badge_pad_x * 2) as f32;
+            let chip_h = (*bh + badge_pad_y * 2).max((18.0 * scale).round() as i32) as f32;
+            let chip_cx = cursor_x as f32 + chip_w * 0.5;
+            let chip_cy = cy;
+            let chip_rad = 5.5 * scale;
+            let chip_bw = (1.0 * scale).max(1.0);
+
+            let x0 = (chip_cx - chip_w * 0.5 - 1.5).floor() as i32;
+            let x1 = (chip_cx + chip_w * 0.5 + 1.5).ceil() as i32;
+            let y0 = (chip_cy - chip_h * 0.5 - 1.5).floor() as i32;
+            let y1 = (chip_cy + chip_h * 0.5 + 1.5).ceil() as i32;
+            for y in y0..=y1 {
+                let fy = y as f32 + 0.5;
+                for x in x0..=x1 {
+                    let fx = x as f32 + 0.5;
+                    let d = sdf_round_rect(
+                        fx,
+                        fy,
+                        chip_cx,
+                        chip_cy,
+                        chip_w * 0.5,
+                        chip_h * 0.5,
+                        chip_rad,
+                    );
+                    let fc = smoothstep(0.55, -0.55, d);
+                    if fc > 0.001 {
+                        surface.blend_px(
+                            x,
+                            y,
+                            accent.0,
+                            accent.1,
+                            accent.2,
+                            0.14 * fc * master_alpha,
+                        );
+                        let ic = smoothstep(0.55, -0.55, d + chip_bw);
+                        let ring = (fc - ic).clamp(0.0, 1.0);
+                        if ring > 0.001 {
+                            surface.blend_px(
+                                x,
+                                y,
+                                accent.0,
+                                accent.1,
+                                accent.2,
+                                0.34 * ring * master_alpha,
+                            );
+                        }
+                    }
+                }
+            }
+
+            let bx = cursor_x + badge_pad_x;
+            let by = (cy - *bh as f32 * 0.5).round() as i32;
+            // Brightened accent tint for crisp legibility on dark chip.
+            let tr = lerp(accent.0, 1.0, 0.25);
+            let tg = lerp(accent.1, 1.0, 0.25);
+            let tb = lerp(accent.2, 1.0, 0.25);
+            badge_mask.blit(surface, bx, by, tr, tg, tb, 0.96 * master_alpha);
+            cursor_x += chip_w.round() as i32 + badge_gap;
+        }
+
+        // Pass 4: crisp 3x-supersampled text lines.
+        let line_gap = (2.0 * scale).round() as i32;
+        let mut ty = (cy - layout.text_block_h as f32 * 0.5).round() as i32;
+        for (idx, line) in layout.lines.iter().enumerate() {
+            if idx > 0 {
+                ty += line_gap;
+            }
+            for run in &line.runs {
+                let (r, g, b, op) = if run.is_muted {
+                    // Warm muted ivory (#b0aea5) for live partial speech / idle listening.
+                    (0.70, 0.69, 0.65, 0.84 * master_alpha)
+                } else {
+                    // Warm bright ivory (#faf9f5) for committed words & active action label.
+                    (0.980, 0.976, 0.961, 0.97 * master_alpha)
+                };
+                run.mask
+                    .blit(surface, cursor_x + run.x_offset, ty, r, g, b, op);
+            }
+            ty += line.height;
+        }
+
+        let top_margin = (12.0 * scale).round() as i32;
+        let dst_x = mon.x + (mon.w - surf_w) / 2;
+        let dst_y = mon.y + (top_margin - pad_top).max(0);
         surface.present(hwnd, dst_x, dst_y);
     }
 
     fn render_edge_strips(
         edges: &[HWND; 4], // top, bottom, left, right
+        mon: MonitorMetrics,
+        kind: OverlayKind,
         mode: OverlayMode,
+        master_alpha: f32,
         t_sec: f32,
         edge_cache: &mut [Option<DibSurface>; 4],
     ) {
-        let monitors = crate::control::screen::list_monitors().unwrap_or_default();
-        let mon = monitors
-            .iter()
-            .find(|m| m.is_primary)
-            .or_else(|| monitors.first());
-        let (mx, my, mw, mh, scale) = match mon {
-            Some(m) => (
-                m.x,
-                m.y,
-                m.width.max(640),
-                m.height.max(480),
-                m.scale_factor.max(1.0) as f32,
-            ),
-            None => (
-                0,
-                0,
-                unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640),
-                unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(480),
-                1.0,
-            ),
+        let scale = mon.scale;
+        let base_thick = match kind {
+            OverlayKind::Observe => 10.0,
+            _ => 13.0,
         };
+        let thick = (base_thick * scale).round() as i32;
 
-        let thick = (18.0 * scale).round() as i32;
-        let (col, base_a) = match mode {
-            OverlayMode::Active => {
-                let w = 0.5 + 0.5 * (t_sec * 2.8).sin();
+        let (col, base_a) = match (kind, mode) {
+            (_, OverlayMode::Cooldown) => ((0.784, 0.635, 0.345), 0.16 * master_alpha),
+            (OverlayKind::Observe, _) => {
+                let w = 0.5 + 0.5 * (t_sec * 2.0).sin();
                 (
                     (
-                        lerp(0.20, 0.55, w),
-                        lerp(0.78, 0.90, w),
-                        lerp(0.45, 0.98, w),
+                        lerp(0.50, 0.58, w),
+                        lerp(0.63, 0.72, w),
+                        lerp(0.41, 0.48, w),
                     ),
-                    lerp(0.16, 0.30, w),
+                    lerp(0.11, 0.19, w) * master_alpha,
                 )
             }
-            OverlayMode::Cooldown => {
-                let raw = 0.5 + 0.5 * (t_sec * 14.0).sin();
-                let w = raw * raw * (3.0 - 2.0 * raw);
+            _ => {
+                let w = 0.5 + 0.5 * (t_sec * 2.6).sin();
                 (
-                    (lerp(0.84, 1.0, w), lerp(0.42, 0.78, w), lerp(0.05, 0.22, w)),
-                    lerp(0.08, 0.44, w),
+                    (
+                        lerp(0.85, 0.91, w),
+                        lerp(0.46, 0.56, w),
+                        lerp(0.34, 0.43, w),
+                    ),
+                    lerp(0.14, 0.25, w) * master_alpha,
                 )
             }
-            OverlayMode::Off => ((0.0, 0.0, 0.0), 0.0),
         };
 
         let specs = [
-            (mx, my, mw, thick, 0),              // top
-            (mx, my + mh - thick, mw, thick, 1), // bottom
-            (mx, my, thick, mh, 2),              // left
-            (mx + mw - thick, my, thick, mh, 3), // right
+            (mon.x, mon.y, mon.w, thick, 0),                 // top
+            (mon.x, mon.y + mon.h - thick, mon.w, thick, 1), // bottom
+            (mon.x, mon.y, thick, mon.h, 2),                 // left
+            (mon.x + mon.w - thick, mon.y, thick, mon.h, 3), // right
         ];
 
         for (i, &(sx, sy, sw, sh, dir)) in specs.iter().enumerate() {
@@ -729,7 +1583,7 @@ mod win {
                         _ => (sw_u - 1 - x) as f32 / thick_f,
                     };
                     let fall = (1.0 - d).clamp(0.0, 1.0);
-                    let a = (fall * fall * base_a).clamp(0.0, 1.0);
+                    let a = (fall * fall * fall * base_a).clamp(0.0, 1.0);
                     let pr = (col.0 * a * 255.0).round() as u32;
                     let pg = (col.1 * a * 255.0).round() as u32;
                     let pb = (col.2 * a * 255.0).round() as u32;
@@ -802,7 +1656,10 @@ mod win {
             create_overlay_hwnd(&class_name, &title, hinst),
         ];
 
-        let font = create_font(14);
+        let mut mon = query_primary_monitor();
+        let mut last_mon_refresh = Instant::now();
+        let mut fonts = FontSet::new(mon.scale);
+        let mut text_cache: Option<CachedTextLayout> = None;
         let mut surface_cache: Option<DibSurface> = None;
         let mut edge_cache: [Option<DibSurface>; 4] = [None, None, None, None];
         let mut visible = false;
@@ -819,18 +1676,29 @@ mod win {
             }
 
             let now = now_ms();
-            let (mode, label, show_edge) = {
+            let (kind, mode, master_alpha, label, partial, voice_level, show_edge) = {
                 let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-                let eff = effective_mode(&st, now);
+                let (eff, alpha) = effective_mode(&st, now);
                 if eff == OverlayMode::Off && st.mode != OverlayMode::Off {
                     st.mode = OverlayMode::Off;
+                    st.voice_active = false;
                     st.until_ms = 0;
                     st.label.clear();
+                    st.partial_label.clear();
+                    st.voice_level = 0.0;
                 }
-                (eff, st.label.clone(), st.edge && !st.voice_active)
+                (
+                    st.kind,
+                    eff,
+                    alpha,
+                    st.label.clone(),
+                    st.partial_label.clone(),
+                    st.voice_level,
+                    st.edge && st.kind != OverlayKind::Voice,
+                )
             };
 
-            if mode == OverlayMode::Off {
+            if mode == OverlayMode::Off || master_alpha <= 0.005 {
                 if visible {
                     unsafe {
                         ShowWindow(hwnd, SW_HIDE);
@@ -847,12 +1715,35 @@ mod win {
                     }
                     edges_visible = false;
                 }
-                std::thread::sleep(Duration::from_millis(120));
+                std::thread::sleep(Duration::from_millis(80));
                 continue;
             }
 
+            if last_mon_refresh.elapsed() >= Duration::from_secs(2) {
+                mon = query_primary_monitor();
+                last_mon_refresh = Instant::now();
+                let next_scale_key = (mon.scale * 100.0).round() as i32;
+                if next_scale_key != fonts.scale_key {
+                    fonts = FontSet::new(mon.scale);
+                    text_cache = None;
+                }
+            }
+
             let t_sec = start.elapsed().as_secs_f32();
-            render_pill(hwnd, mode, &label, t_sec, &mut surface_cache, font);
+            render_pill(
+                hwnd,
+                mon,
+                kind,
+                mode,
+                master_alpha,
+                &label,
+                &partial,
+                voice_level,
+                t_sec,
+                &mut surface_cache,
+                &fonts,
+                &mut text_cache,
+            );
             if !visible {
                 unsafe {
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -870,7 +1761,15 @@ mod win {
             }
 
             if show_edge {
-                render_edge_strips(&edge_hwnds, mode, t_sec, &mut edge_cache);
+                render_edge_strips(
+                    &edge_hwnds,
+                    mon,
+                    kind,
+                    mode,
+                    master_alpha,
+                    t_sec,
+                    &mut edge_cache,
+                );
                 if !edges_visible {
                     for &eh in &edge_hwnds {
                         if !eh.is_null() {
@@ -901,12 +1800,7 @@ mod win {
                 edges_visible = false;
             }
 
-            let sleep_ms = if mode == OverlayMode::Cooldown {
-                40
-            } else {
-                70
-            };
-            std::thread::sleep(Duration::from_millis(sleep_ms));
+            std::thread::sleep(Duration::from_millis(33));
         }
     }
 }
@@ -916,15 +1810,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overlay_state_respects_enable_and_off() {
+    fn overlay_state_respects_enable_modes_and_off() {
+        set_off();
         set_enabled(true);
         set_edge(true);
-        pulse_active(5000, Some("Testing"));
+
+        pulse_agent(OverlayKind::Observe, 5000, Some("Inspecting UI"));
         let st = get_status();
         assert!(st.enabled);
         assert!(st.edge);
+        assert_eq!(st.kind, OverlayKind::Observe);
         assert_eq!(st.mode, OverlayMode::Active);
-        assert_eq!(st.label, "Testing");
+        assert_eq!(st.label, "Inspecting UI");
+
+        pulse_active(5000, Some("Clicking UI"));
+        let st = get_status();
+        assert_eq!(st.kind, OverlayKind::Control);
+        assert_eq!(st.label, "Clicking UI");
 
         set_edge(false);
         assert!(!get_status().edge);
@@ -934,8 +1836,33 @@ mod tests {
         assert_eq!(get_status().mode, OverlayMode::Off);
         assert!(!get_status().visible);
 
+        // Voice preview works even when agent control overlay is disabled.
         set_enabled(false);
         pulse_active(5000, Some("Should stay off"));
         assert_eq!(get_status().mode, OverlayMode::Off);
+
+        pulse_voice_preview(5000, "hello", "world", Some(0.6));
+        let st = get_status();
+        assert_eq!(st.kind, OverlayKind::Voice);
+        assert_eq!(st.mode, OverlayMode::Active);
+        assert_eq!(st.label, "hello world");
+        clear_voice();
+        assert_eq!(get_status().mode, OverlayMode::Off);
+    }
+
+    #[test]
+    fn classifies_observe_and_control_actions() {
+        assert_eq!(
+            classify_agent_action("screenshot", true),
+            (OverlayKind::Observe, "Capturing screen")
+        );
+        assert_eq!(
+            classify_agent_action("click_mark", true),
+            (OverlayKind::Control, "Clicking UI")
+        );
+        assert_eq!(
+            classify_agent_action("unknown", false),
+            (OverlayKind::Observe, DEFAULT_OBSERVE_LABEL)
+        );
     }
 }

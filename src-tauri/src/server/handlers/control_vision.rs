@@ -1181,6 +1181,8 @@ pub struct OverlayControlPayload {
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub ttl_ms: Option<u64>,
@@ -1209,11 +1211,32 @@ pub async fn set_overlay_handler(
     {
         Some("off") | Some("hide") => overlay::set_off(),
         _ => {
-            if state.manager.get_settings().control_overlay_enabled {
-                overlay::pulse_active(
-                    payload.ttl_ms.unwrap_or(overlay::DEFAULT_ACTIVE_TTL_MS),
-                    payload.label.as_deref(),
-                );
+            let ttl = payload.ttl_ms.unwrap_or(overlay::DEFAULT_ACTIVE_TTL_MS);
+            match payload
+                .kind
+                .as_deref()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("voice") => overlay::pulse_voice(ttl, payload.label.as_deref()),
+                Some("observe") => {
+                    if state.manager.get_settings().control_overlay_enabled {
+                        overlay::pulse_agent(
+                            overlay::OverlayKind::Observe,
+                            ttl,
+                            payload.label.as_deref(),
+                        );
+                    }
+                }
+                _ => {
+                    if state.manager.get_settings().control_overlay_enabled {
+                        overlay::pulse_agent(
+                            overlay::OverlayKind::Control,
+                            ttl,
+                            payload.label.as_deref(),
+                        );
+                    }
+                }
             }
         }
     }

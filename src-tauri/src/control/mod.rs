@@ -320,9 +320,13 @@ impl ControlManager {
             if !matches!(
                 action,
                 "kill_switch" | "settings_update" | "release_all" | "browser_stop"
-            ) && self.manager.get_settings().control_overlay_enabled
-            {
-                overlay::pulse_active(overlay::DEFAULT_ACTIVE_TTL_MS, None);
+            ) {
+                let settings = self.manager.get_settings();
+                if settings.control_overlay_enabled {
+                    let is_full = ControlMode::parse(&settings.control_mode) == ControlMode::Full;
+                    let (kind, label) = overlay::classify_agent_action(action, is_full);
+                    overlay::pulse_agent(kind, overlay::DEFAULT_ACTIVE_TTL_MS, Some(label));
+                }
             }
         }
         let entry = ControlAuditEntry {
